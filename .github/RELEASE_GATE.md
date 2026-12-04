@@ -49,9 +49,10 @@ before creating an authorized release tag.
   The verification suite uses both installations for the interprocess continuity
   and restore tests.
 - A runtime check on the installed wheel exercises Bubblewrap confinement and
-  the real stdio MCP proxy before the full suite. The runner must already have
-  Bubblewrap and permit the required namespaces. Verification fails before it
-  can produce publishable artifacts if either prerequisite is missing.
+  the real stdio MCP proxy before the full suite. The workflow installs
+  Bubblewrap and allows unprivileged user namespaces on the runner. Verification
+  fails before it can produce publishable artifacts if confinement still cannot
+  start.
 
 ## Artifact and privilege boundaries
 
