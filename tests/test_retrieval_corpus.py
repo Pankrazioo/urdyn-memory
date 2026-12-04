@@ -51,10 +51,9 @@ def _build_connection_pool_experience(cx):
 
 
 def test_corpus_near_original_and_short_paraphrases_are_recovered(tmp_path):
-    """Near-verbatim and short positives: the easiest cases, already
-    working before A7 -- must keep working."""
+    """Both frozen queries retain Attempt/Skill recovery and the exact Lesson as a candidate with provenance. Neither query directly matches the Lesson or linked purpose under lesson-query-v2. A separate exact-purpose positive control verifies current linked Skill admission."""
     cx = Urdyn.init(tmp_path, "dev")
-    _build_connection_pool_experience(cx)
+    failed, validation, lesson, skill = _build_connection_pool_experience(cx)
     agent_b = Urdyn.discover(tmp_path)
 
     for task in (
@@ -65,9 +64,20 @@ def test_corpus_near_original_and_short_paraphrases_are_recovered(tmp_path):
         guard_result = agent_b.guard(task)
         assert not preflight_result.is_empty(), task
         assert len(preflight_result.known_failures) == 1, task
-        assert len(preflight_result.verified_lessons) == 1, task
+        decision = next(d for d in preflight_result.lesson_retrieval.decisions if d.memory == lesson)
+        assert decision.memory.evidence_ids == lesson.evidence_ids
+        # Neither frozen query passes the direct Lesson/purpose matching rule.
+        assert decision.decision == "candidate"
+        assert lesson.memory_id not in {m.memory_id for m in preflight_result.verified_lessons}
+        assert agent_b.get_evidence(validation.evidence_id) == validation
         assert not guard_result.is_empty(), task
         assert len(guard_result.applicable_skills) == 1, task
+
+    # Positive v2 control: the exact canonical purpose admits its linked Lesson.
+    direct = agent_b.preflight(skill.purpose)
+    decision = next(d for d in direct.lesson_retrieval.decisions if d.memory == lesson)
+    assert decision.decision == "admitted"
+    assert any(link.skill_id == skill.skill_id for link in decision.skill_matches)
 
 
 def test_corpus_long_noisy_paraphrase_recovers_known_failure(tmp_path):

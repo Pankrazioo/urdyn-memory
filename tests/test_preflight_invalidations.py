@@ -47,6 +47,7 @@ class _FakeStaticModel:
 @pytest.fixture
 def fake_semantic(monkeypatch):
     import urdyn._semantic as semantic
+    monkeypatch.setattr(semantic, "default_runtime_available", lambda: True)
 
     fake_model = _FakeStaticModel()
     monkeypatch.setattr(semantic, "load_model_for_setup", lambda model_id=None: fake_model)
@@ -107,10 +108,10 @@ def test_semantic_competition_gate_naive_shared_pool_would_suppress_root_cause(t
     assert naive == frozenset({invalidation.memory_id})
 
 
-def test_semantic_competition_gate_real_preflight_preserves_root_cause_admission(tmp_path, fake_semantic):
+def test_semantic_competition_gate_real_preflight_preserves_root_cause_candidate(tmp_path, fake_semantic):
     """The real `Urdyn.preflight()` code path, using disjoint pools,
     does NOT reproduce the regression above: the root cause is still
-    admitted, and the invalidation is independently admitted into its
+    proposed, and the invalidation is independently admitted into its
     own field, because the two are never in the same race."""
     cx = Urdyn.init(tmp_path, "dev")
     ev = cx.add_evidence("observed failure", kind="error_observation")
@@ -121,7 +122,10 @@ def test_semantic_competition_gate_real_preflight_preserves_root_cause_admission
 
     result = cx.preflight(_DILUTED_QUERY)
 
-    assert {m.memory_id for m in result.root_causes} == {root_cause.memory_id}
+    # Root-cause semantic proposals are no longer automatically admitted.
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
     assert {m.memory_id for m in result.open_invalidations} == {invalidation.memory_id}
 
 
@@ -138,7 +142,8 @@ def test_semantic_competition_gate_preserves_verified_lesson_admission(tmp_path,
 
     result = cx.preflight(_DILUTED_QUERY)
 
-    assert {m.memory_id for m in result.verified_lessons} == {lesson.memory_id}
+    assert result.verified_lessons == ()
+    assert any(d.memory == lesson and d.decision == "candidate" for d in result.lesson_retrieval.decisions)
     assert {m.memory_id for m in result.open_invalidations} == {invalidation.memory_id}
 
 
@@ -159,18 +164,28 @@ def test_preflight_regression_existing_fields_unaffected_by_irrelevant_and_close
     cx.semantic_setup()
 
     baseline = cx.preflight(_DILUTED_QUERY)
-    assert {m.memory_id for m in baseline.root_causes} == {root_cause.memory_id}
-    assert {m.memory_id for m in baseline.verified_lessons} == {lesson.memory_id}
-    assert {e.evidence_id for e in baseline.recommended_validation} == {validation.evidence_id}
+    # Root-cause semantic proposals are no longer automatically admitted.
+    assert baseline.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in baseline.root_cause_retrieval.decisions)
+    assert baseline.verified_lessons == ()
+    assert any(d.memory == lesson and d.decision == "candidate" for d in baseline.lesson_retrieval.decisions)
+    assert baseline.recommended_validation == ()
+    assert lesson.supporting_evidence_ids == (validation.evidence_id,)
 
     # A. completely irrelevant invalidation (a different concept axis)
     unrelated_env = cx.remember("Node.js version pinned.", kind="environment")
     cx.remember("gamma", kind="invalidation", supersedes=unrelated_env.memory_id)
     cx.semantic_setup()
     after_a = cx.preflight(_DILUTED_QUERY)
-    assert {m.memory_id for m in after_a.root_causes} == {root_cause.memory_id}
-    assert {m.memory_id for m in after_a.verified_lessons} == {lesson.memory_id}
-    assert {e.evidence_id for e in after_a.recommended_validation} == {validation.evidence_id}
+    # Root-cause semantic proposals are no longer automatically admitted.
+    assert after_a.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in after_a.root_cause_retrieval.decisions)
+    assert after_a.verified_lessons == ()
+    assert any(d.memory == lesson and d.decision == "candidate" for d in after_a.lesson_retrieval.decisions)
+    assert after_a.recommended_validation == ()
+    assert lesson.supporting_evidence_ids == (validation.evidence_id,)
     assert after_a.open_invalidations == ()
 
     # B. semantically close (same "alpha" concept axis, strong score) but
@@ -179,9 +194,14 @@ def test_preflight_regression_existing_fields_unaffected_by_irrelevant_and_close
     invalidation_b = cx.remember("alpha", kind="invalidation", supersedes=another_env.memory_id)
     cx.semantic_setup()
     after_b = cx.preflight(_DILUTED_QUERY)
-    assert {m.memory_id for m in after_b.root_causes} == {root_cause.memory_id}
-    assert {m.memory_id for m in after_b.verified_lessons} == {lesson.memory_id}
-    assert {e.evidence_id for e in after_b.recommended_validation} == {validation.evidence_id}
+    # Root-cause semantic proposals are no longer automatically admitted.
+    assert after_b.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in after_b.root_cause_retrieval.decisions)
+    assert after_b.verified_lessons == ()
+    assert any(d.memory == lesson and d.decision == "candidate" for d in after_b.lesson_retrieval.decisions)
+    assert after_b.recommended_validation == ()
+    assert lesson.supporting_evidence_ids == (validation.evidence_id,)
     assert {m.memory_id for m in after_b.open_invalidations} == {invalidation_b.memory_id}
 
 
@@ -532,6 +552,7 @@ def test_guard_result_has_no_invalidation_field(tmp_path):
         "applicable_skills",
         "recommended_validation",
         "retrieval",
+        "search_index",  # FTS index lifecycle state, see Preflight.search_index
     }
 
 

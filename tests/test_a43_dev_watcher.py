@@ -71,7 +71,13 @@ def _init_dev(tmp_path, **files) -> Urdyn:
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-    return Urdyn.init(tmp_path, "dev")
+    # storage contract: `init` creates a Brain only in an empty or absent
+    # directory and refuses a populated one (a project whose Brain was lost
+    # looks the same); creating a Brain in an existing project is the
+    # explicit `create`. With files this helper populates the project first,
+    # so it uses `create`; without files the directory is empty and the
+    # `init` path is exercised unchanged.
+    return (Urdyn.create if files else Urdyn.init)(tmp_path, "dev")
 
 
 def _running_pid(cx: Urdyn) -> int | None:
@@ -172,13 +178,17 @@ def test_a_to_b_to_a_yields_three_observations(tmp_path):
     """Idempotency is judged against the LATEST observation only: a file
     edited A->B->A genuinely passed through three states."""
     cx = _init_dev(tmp_path, **{"README.md": "A\n"})
+    # Real subprocess: allow one complete adaptive scheduler interval plus
+    # settling and bounded I/O slack. Eight seconds is not the watcher contract.
     _watcher.enable_and_start(cx)
 
     (tmp_path / "README.md").write_text("B\n", encoding="utf-8")
-    assert _wait_for(lambda: _observation_count(cx, "README.md") == 1)
+    assert _wait_for(lambda: _observation_count(cx, "README.md") == 1,
+                     timeout=_watcher._MAX_INTERVAL + _watcher.SETTLE_SECONDS + 30.0)
     time.sleep(1.2)
     (tmp_path / "README.md").write_text("A\n", encoding="utf-8")
-    assert _wait_for(lambda: _observation_count(cx, "README.md") == 2)
+    assert _wait_for(lambda: _observation_count(cx, "README.md") == 2,
+                     timeout=_watcher._MAX_INTERVAL + _watcher.SETTLE_SECONDS + 30.0)
 
     digests = [o.digest for o in [s for s in cx.sources() if s.path == "README.md"][0].observations]
     # digests[0] is the A->B transition, digests[1] is B->A: genuinely
@@ -224,17 +234,24 @@ def test_save_all_across_multiple_files_stays_multiple_observations(tmp_path):
 
 def test_source_identity_preserved_across_observations(tmp_path):
     cx = _init_dev(tmp_path, **{"README.md": "v1\n"})
+    # Real subprocess: allow one complete adaptive scheduler interval plus
+    # settling and bounded I/O slack. Eight seconds is not the watcher contract.
     _watcher.enable_and_start(cx)
     (tmp_path / "README.md").write_text("v2\n", encoding="utf-8")
-    assert _wait_for(lambda: _observation_count(cx, "README.md") == 1)
+    assert _wait_for(lambda: _observation_count(cx, "README.md") == 1,
+                     timeout=_watcher._MAX_INTERVAL + _watcher.SETTLE_SECONDS + 30.0)
     first_id = [s for s in cx.sources() if s.path == "README.md"][0].source_id
 
     time.sleep(1.2)
     (tmp_path / "README.md").write_text("v3\n", encoding="utf-8")
-    assert _wait_for(lambda: _observation_count(cx, "README.md") == 2)
+    assert _wait_for(lambda: _observation_count(cx, "README.md") == 2,
+                     timeout=_watcher._MAX_INTERVAL + _watcher.SETTLE_SECONDS + 30.0)
     second_id = [s for s in cx.sources() if s.path == "README.md"][0].source_id
 
     assert first_id == second_id
+    source = next(s for s in cx.sources() if s.path == "README.md")
+    assert [cx.get_evidence(o.evidence_id).content for o in source.observations] == ["v2\n", "v3\n"]
+    assert [o.digest for o in source.observations] == [compute_digest(b"v2\n"), compute_digest(b"v3\n")]
 
 
 def test_evidence_provenance_correct(tmp_path):
@@ -378,7 +395,9 @@ def test_duplicate_watcher_prevented(tmp_path):
 def test_repeated_init_dev_does_not_duplicate_watcher(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
-    cli_main(["init", "dev"])
+    # Populated project: the Brain is created explicitly;
+    # the REPEATED `init dev` below, on the existing Brain, is what is tested.
+    cli_main(["create", "dev"])
     capsys.readouterr()
     cx = Urdyn.open(tmp_path)
     first_pid = _running_pid(cx)
@@ -455,7 +474,7 @@ def test_watcher_from_subdirectory_binds_workspace_root(tmp_path, monkeypatch, c
     nested.mkdir(parents=True)
     (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    cli_main(["init", "dev"])
+    cli_main(["create", "dev"])  # populated project: explicit creation
     capsys.readouterr()
 
     monkeypatch.chdir(nested)

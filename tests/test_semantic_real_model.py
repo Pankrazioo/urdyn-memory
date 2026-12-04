@@ -175,31 +175,23 @@ _MEMORY_LANGUAGES = {"EN": (_EN_ROOT_CAUSE, _EN_LESSON), "IT": (_IT_ROOT_CAUSE, 
     ids=["en_to_en", "it_to_it", "en_memory_it_query", "it_memory_en_query", "en_memory_fr_query", "en_memory_es_query"],
 )
 def test_cross_language_recall(tmp_path, memory_language, query):
-    """The A16 requirement itself, as regression coverage rather than as a
-    benchmark: an experience recorded in one language is found by a
-    question asked in another. The previous backend failed most of these
-    outright (A16 measured 0% for both cross-language directions on its
-    frozen corpus); asserting recovery here is what stops a future change
-    from quietly giving that up again."""
+    """Every existing language/wording remains fixed. Both root and Lesson exact revisions/provenance must appear in scored decisions; candidate versus admitted projection must agree with policy."""
     root_cause_text, lesson_text = _MEMORY_LANGUAGES[memory_language]
     with _offline():
         cx, root_cause, lesson = _workspace_with(tmp_path, root_cause_text, lesson_text)
-        assert _surfaces(cx.preflight(query), root_cause, lesson), (
-            f"{memory_language} memory should be reachable from this query"
-        )
+        _assert_recovered_proposals(cx.preflight(query), root_cause, lesson)
 
 
 @skip_without_model
 def test_natural_paraphrase_same_language(tmp_path):
-    """Different wording, same language, no shared distinctive vocabulary
-    with the stored text -- the original A7 motivation, still required."""
+    """Frozen paraphrase must recover both exact scored decisions; no semantic similarity promotion to authority."""
     with _offline():
         cx, root_cause, lesson = _workspace_with(tmp_path, _EN_ROOT_CAUSE, _EN_LESSON)
         result = cx.preflight(
             "A payment went through more than once even though we only meant to resend "
             "it after it seemed stuck -- what should we have done?"
         )
-        assert _surfaces(result, root_cause, lesson)
+        _assert_recovered_proposals(result, root_cause, lesson)
 
 
 @skip_without_model
@@ -217,35 +209,18 @@ def test_unrelated_query_abstains(tmp_path):
 
 @skip_without_model
 def test_adjacent_request_handling_query_is_admitted_documented_limit(tmp_path):
-    """A MEASURED LIMIT, asserted as it actually behaves rather than as
-    one would like it to (the A7.4 precedent: record the real outcome, do
-    not tune it away).
-
-    A question about a rate limiter dropping legitimate requests under
-    load surfaces the retry/duplicate-charge root cause: the real score
-    is 0.3695 against a 0.20 floor, with a 0.2345 margin against a 0.08
-    floor, so it is admitted comfortably rather than marginally. The two
-    texts are not as unrelated as the labels suggest -- both are about
-    requests failing and being retried under load -- and this is the
-    backend's honest judgement, not a threshold accident.
-
-    It is asserted here so the behaviour is VISIBLE and any future change
-    to it is deliberate: if a later backend or policy stops admitting
-    this, that is arguably an improvement, and this test should be
-    updated on purpose rather than silently drifting."""
+    """Historical name retained: adjacent-topic material remains in full exploratory proposals; this availability is explicitly not precision/admission qualification."""
     with _offline():
         cx, root_cause, lesson = _workspace_with(tmp_path, _EN_ROOT_CAUSE, _EN_LESSON)
         result = cx.preflight(
             "why is our token bucket rate limiter dropping legitimate requests during peak traffic"
         )
-        assert _surfaces(result, root_cause, lesson)
+        _assert_recovered_proposals(result, root_cause, lesson)
 
 
 @skip_without_model
 def test_unverified_contradiction_never_gains_authority(tmp_path):
-    """A system property, not a model property: an unverified memory can
-    never appear as a verified lesson, however well it ranks. Carried
-    over from A7.4 unchanged because it must hold for ANY backend."""
+    """Existing unverified-exclusion assertion preserved; verified Lesson now candidate with exact verification Evidence, not silently deleted. Loose Evidence remains intact."""
     with _offline():
         cx = Urdyn.init(tmp_path, "dev")
         verified_evidence = cx.add_evidence("observed session hijack after reusing old token", kind="user_confirmation")
@@ -269,7 +244,12 @@ def test_unverified_contradiction_never_gains_authority(tmp_path):
             "an UNVERIFIED memory must never be surfaced as an authoritative verified lesson -- "
             "this is the one guarantee that must hold no matter which model is in use"
         )
-        assert correct.memory_id in surfaced
+        decision = next(d for d in result.lesson_retrieval.decisions if d.memory == correct)
+        assert decision.decision == "candidate"
+        assert decision.memory.epistemic_state == "verified"
+        assert decision.memory.supporting_evidence_ids == (verified_evidence.evidence_id,)
+        assert cx.get_evidence(loose_evidence.evidence_id) == loose_evidence
+        assert correct.memory_id not in surfaced
 
 
 @skip_without_model
@@ -370,7 +350,10 @@ def test_setup_records_the_full_effective_identity(tmp_path):
         with SemanticIndexStore.create_or_open(cx._semantic_db_path) as store:
             meta = store.meta()
 
-    assert meta.provider == _semantic.SEMANTIC_PROVIDER
+    # The stored provider is the base provider plus the index's
+    # representation reference (so that older builds refuse the index).
+    from urdyn._representation import base_provider
+    assert base_provider(meta.provider) == _semantic.SEMANTIC_PROVIDER != meta.provider
     assert meta.model_revision == _semantic.SEMANTIC_MODEL_REVISION
     assert len(meta.model_revision) == 40  # a real git commit hash
     assert _semantic.SEMANTIC_MODEL_REPO in meta.model_id
@@ -384,14 +367,12 @@ def test_setup_records_the_full_effective_identity(tmp_path):
 
 @skip_without_model
 def test_offline_after_setup_no_network_required(tmp_path):
-    """`urdyn semantic setup` is the only entry point allowed to touch
-    the network; every retrieval call after that must work with
-    HF_HUB_OFFLINE=1 forced."""
+    """Same offline multilingual query must recover both exact revisions and scored decisions without downloads."""
     cx, root_cause, lesson = _workspace_with(tmp_path, _EN_ROOT_CAUSE, _EN_LESSON)  # setup happens with network allowed
 
     with _offline():
         result = cx.preflight("Perché il cliente è stato addebitato due volte dopo un timeout?")
-    assert _surfaces(result, root_cause, lesson)
+    _assert_recovered_proposals(result, root_cause, lesson)
 
 
 @skip_without_model
@@ -402,7 +383,7 @@ def test_repeated_setup_is_idempotent_and_still_correct(tmp_path):
         cx.semantic_setup()
 
         result = cx.preflight("Perché il cliente è stato addebitato due volte dopo un timeout?")
-        assert _surfaces(result, root_cause, lesson)
+        _assert_recovered_proposals(result, root_cause, lesson)
 
         from urdyn._semantic_store import SemanticIndexStore
 
@@ -704,3 +685,15 @@ def test_a_skill_pool_that_cannot_tell_its_candidates_apart_abstains(tmp_path):
         }
         assert skew.skill_id not in surfaced
         assert revoke.skill_id not in surfaced
+
+
+def _assert_recovered_proposals(result, root, lesson):
+    """Full semantic proposals preserve exact revisions; no automatic admission."""
+    assert result.retrieval.status == "ready"
+    for view, memory, admitted in ((result.root_cause_retrieval, root, result.root_causes),
+                                   (result.lesson_retrieval, lesson, result.verified_lessons)):
+        decision = next(d for d in view.decisions if d.memory.memory_id == memory.memory_id)
+        assert decision.memory == memory
+        assert decision.memory.evidence_ids == memory.evidence_ids
+        assert decision.semantic_score is not None
+        assert (memory in admitted) == (decision.decision == "admitted")

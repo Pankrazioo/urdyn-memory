@@ -91,6 +91,7 @@ class _FakeStaticModel:
 @pytest.fixture
 def fake_semantic(monkeypatch):
     import urdyn._semantic as semantic
+    monkeypatch.setattr(semantic, "default_runtime_available", lambda: True)
 
     fake_model = _FakeStaticModel()
     monkeypatch.setattr(semantic, "load_model_for_setup", lambda model_id=None: fake_model)
@@ -364,9 +365,9 @@ def test_semantic_admission_inherited_through_verified_lessons(tmp_path, fake_se
     diluted_query = "totally unrelated wording that still somehow concerns alpha topics here"
     result = cx.preflight(diluted_query)
 
-    assert a in result.verified_lessons
-    view_pairs = [frozenset(v.conflict.memory_ids) for v in result.open_conflicts]
-    assert frozenset((a.memory_id, b.memory_id)) in view_pairs
+    assert a not in result.verified_lessons
+    assert result.open_conflicts == ()
+    assert any(d.memory == a and b.memory_id in d.conflicts_with for d in result.lesson_retrieval.decisions)
 
 
 def test_semantic_admission_inherited_through_root_causes(tmp_path, fake_semantic):
@@ -380,9 +381,15 @@ def test_semantic_admission_inherited_through_root_causes(tmp_path, fake_semanti
     diluted_query = "totally unrelated wording that still somehow concerns alpha topics here"
     result = cx.preflight(diluted_query)
 
-    assert a in result.root_causes
-    view_pairs = [frozenset(v.conflict.memory_ids) for v in result.open_conflicts]
-    assert frozenset((a.memory_id, b.memory_id)) in view_pairs
+    # The proposal and both conflict participants survive without promotion.
+    assert a not in result.root_causes
+    assert any(d.memory == a and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
+    assert result.open_conflicts == ()
+    proposals = {d.memory.memory_id: d for d in result.root_cause_retrieval.decisions}
+    assert proposals[a.memory_id].conflicts_with == (b.memory_id,)
+    assert proposals[b.memory_id].memory == b
+    assert proposals[b.memory_id].decision == "candidate"
 
 
 def test_zero_new_semantic_calls_are_made_for_conflicts(tmp_path, fake_semantic, monkeypatch):
@@ -975,11 +982,15 @@ def test_evidence_provenance_rescue_carries_its_conflict(tmp_path):
 
     result = cx.preflight("Fix the retry loop key error in the worker")
 
-    assert a in result.root_causes
-    assert len(result.open_conflicts) == 1
-    assert frozenset(result.open_conflicts[0].conflict.memory_ids) == frozenset(
-        (a.memory_id, b.memory_id)
-    )
+    # The proposal and both conflict participants survive without promotion.
+    assert a not in result.root_causes
+    assert any(d.memory == a and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
+    assert result.open_conflicts == ()
+    proposals = {d.memory.memory_id: d for d in result.root_cause_retrieval.decisions}
+    assert proposals[a.memory_id].conflicts_with == (b.memory_id,)
+    assert proposals[b.memory_id].memory == b
+    assert proposals[b.memory_id].decision == "candidate"
 
 
 def test_evidence_shared_but_attempt_not_relevant_is_a_negative_control(tmp_path):
@@ -1154,20 +1165,24 @@ class TestTimelinePartitioningEquivalence:
         reopened = Urdyn.open(tmp_path)
         self._assert_equivalent_for_all_kinds(reopened)
 
-    def test_legacy_migrated_workspace(self, tmp_path):
-        """The workspace's row wasn't ever written by the
-        current `remember()`/`learn()` code path -- it comes from a
-        hand-built pre-A12.1 (schema v4) database, migrated transparently
-        on first open (same technique as `test_migration_v5.py`). Proves
-        the partitioning equivalence holds regardless of a memory's
-        migration history, not just for rows this session wrote itself."""
-        from test_migration_v5 import _build_v4_database
+    @pytest.mark.parametrize("release", ["0.1.0", "0.2.0", "0.3.0", "0.4.0"])
+    @pytest.mark.parametrize("fixture", ["release_brain", "release_experience_brain"])
+    def test_workspace_written_by_a_release(self, tmp_path, release, fixture):
+        """Was `test_legacy_migrated_workspace`: rows not written by the
+        current `remember()`/`learn()` path. It imported a hand-written "v4"
+        builder that, on the v7 store `Urdyn.init` creates, only inserted into
+        the CURRENT tables (no v4 store, no migration ever ran). The surviving
+        claim -- equivalence holds regardless of which code wrote a row -- now
+        runs on AUTHENTIC Brains written by each released Urdyn: memories with a
+        supersession, and a user-asserted lesson next to notes."""
+        import legacy_brains as legacy
 
-        cx = Urdyn.init(tmp_path, "dev")
-        _build_v4_database(cx._db_path, content="a legacy verified lesson", kind="lesson")
-        _build_v4_database(cx._db_path, content="a legacy root cause", kind="root_cause")
-
-        cx.recall("legacy")  # triggers the v4->v5->v6 migration chain
+        root, generated = getattr(legacy, fixture)(tmp_path, release)
+        cx = Urdyn.open(root)
+        if fixture == "release_experience_brain":
+            assert [m.memory_id for m in cx.state(kind="lesson")] == [generated["lesson"]]  # non-trivial partition
+        else:
+            assert any(m.supersedes for m in cx.timeline())  # a superseded row is in play
         self._assert_equivalent_for_all_kinds(cx)
 
     def test_copied_workspace(self, tmp_path):
@@ -1406,6 +1421,8 @@ def test_cli_existing_preflight_output_is_unchanged_when_no_conflicts_exist(tmp_
     # which is what this regression is about.
     assert captured.out.splitlines() == [
         "Retrieval: lexical only -- semantic retrieval is not set up (run: urdyn semantic setup)",
+        "ROOT CAUSE SEARCH INCOMPLETE: semantic_unavailable",
+        "LESSON SEARCH INCOMPLETE: semantic_unavailable",
         "VERIFIED LESSONS",
         f"- [{memory.memory_id}] Migrations run before the new deployment starts (verified on staging).",
     ]

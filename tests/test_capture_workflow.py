@@ -7,7 +7,7 @@
         -> verified Lesson (backed by the verification Evidence)
     process ends
         -> new process
-        -> preflight(task) recovers known failure + verified lesson
+        -> preflight(task) recovers known failure + Lesson candidate
            + recommended validation, with provenance intact
 
 This is deliberately NOT a new primitive: every step below is composed
@@ -100,12 +100,8 @@ def test_capture_workflow_end_to_end(tmp_path):
     assert result.known_failures[0].attempt_id == failed_attempt.attempt_id
     assert result.known_failures[0].approach == "Apply schema changes as individual autocommitted statements."
 
-    assert len(result.verified_lessons) == 1
-    assert result.verified_lessons[0].memory_id == lesson.memory_id
-    assert (
-        result.verified_lessons[0].content
-        == "Persistent schema migrations should execute atomically so a failure cannot leave partial state."
-    )
+    _assert_lesson_proposal(result, lesson)
+    assert next(m for m in process_b.state() if m.memory_id == lesson.memory_id) == lesson
 
     assert len(result.recommended_validation) == 1
     assert result.recommended_validation[0].evidence_id == verification_evidence.evidence_id
@@ -221,21 +217,7 @@ def test_add_evidence_with_identical_content_yields_distinct_ids(tmp_path):
 
 
 def test_capture_workflow_does_not_depend_on_the_semantic_channel(tmp_path, monkeypatch):
-    """The tracer's acceptance must not silently depend on the optional
-    semantic retrieval channel (A7.4). Reusing the frozen task verbatim
-    as the `preflight()` query is not, on its own, enough to admit the
-    Lesson: this exact wording pair only clears ~2 shared tokens against
-    the lexical majority threshold, below `_relevance.is_relevant`'s bar
-    (see `_retrieval.py`'s module docstring on why concise wording can
-    dilute past that threshold). What actually admits the Lesson here,
-    with or without the semantic extra, is the SAME shared-provenance
-    channel `test_preflight_matches_the_a4_real_utility_scenario`
-    exercises: the succeeded Attempt matches the task lexically (it
-    reuses the task text verbatim), and the Lesson shares that Attempt's
-    own Evidence -- present since A4, well before A7.4 introduced the
-    semantic channel. Simulating the `[semantic]` extra being absent
-    must not change the outcome, because this admission path never
-    consults it."""
+    """With semantic module absent, shared Attempt/Evidence still proposes Lesson and preserves validation/failure recovery, not automatic authority."""
     from urdyn import _workspace
 
     monkeypatch.setattr(_workspace, "_load_semantic_module", lambda: None)
@@ -262,7 +244,7 @@ def test_capture_workflow_does_not_depend_on_the_semantic_channel(tmp_path, monk
         outcome="succeeded",
         evidence=[verification_evidence],
     )
-    cx.learn(
+    lesson = cx.learn(
         "Persistent schema migrations should execute atomically so a failure cannot leave partial state.",
         supporting_evidence=[verification_evidence],
         verified=True,
@@ -271,5 +253,18 @@ def test_capture_workflow_does_not_depend_on_the_semantic_channel(tmp_path, monk
     result = cx.preflight(TASK)
 
     assert len(result.known_failures) == 1
-    assert len(result.verified_lessons) == 1
+    _assert_lesson_proposal(result, lesson)
+    assert cx.get_evidence(lesson.evidence_ids[0]) == verification_evidence
     assert len(result.recommended_validation) == 1
+
+
+def _assert_lesson_proposal(result, lesson):
+    """lesson-query-v2 preserves identity/provenance without indirect admission."""
+    view = result.lesson_retrieval
+    assert view.policy_version == "lesson-query-v2"
+    decision = next(d for d in view.decisions if d.memory.memory_id == lesson.memory_id)
+    assert decision.memory == lesson
+    assert decision.memory.evidence_ids == lesson.evidence_ids
+    assert decision.decision == "candidate"
+    assert lesson.memory_id not in {m.memory_id for m in result.verified_lessons}
+    return decision

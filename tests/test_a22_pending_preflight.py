@@ -255,22 +255,7 @@ def test_pending_never_appears_in_the_other_result_fields(tmp_path):
 @real_model
 @skip_without_model
 def test_pending_does_not_steal_the_shared_memory_semantic_slot(tmp_path):
-    """Discriminates the disjoint-pool implementation from the naive
-    shared-pool one.
-
-    The scenario is built so BOTH categories need the semantic channel:
-    neither the root cause nor the pending shares enough vocabulary with
-    the task to clear the lexical/FTS gates, so each depends entirely on
-    winning a semantic pool. The shared MEMORY pool
-    (`memory_eligible_ids`) admits at most ONE candidate/cluster and
-    additionally requires a `margin_floor` over the runner-up -- so if
-    pending were folded into it, the two would race each other and at
-    least one of them (in a near tie, BOTH) would be lost.
-
-    With the pools disjoint, each is the sole occupant of its own race and
-    both are admitted. This test fails on a shared-pool implementation,
-    which is exactly the architectural reason A22.1 is written this way.
-    """
+    """Pending keeps its disjoint semantic admission; root-cause-query-v1 preserves the scored canonical root as a proposal. Neither shares enough task vocabulary for direct admission. This checks category isolation without the obsolete assumption that the shared-memory pool authorizes root admission."""
     cx = _workspace(tmp_path)
     evidence = cx.add_evidence("pytest tests/test_config.py -q :: 1 failed", kind="test_result")
     root_cause = cx.remember(
@@ -289,10 +274,13 @@ def test_pending_does_not_steal_the_shared_memory_semantic_slot(tmp_path):
         cx.semantic_setup()
         result = cx.preflight("Add a second integer setting.")
 
-    assert [m.memory_id for m in result.root_causes] == [root_cause.memory_id], (
-        "the shared MEMORY semantic pool lost its admission -- pending must not "
-        "compete in `memory_eligible_ids`"
-    )
+    # root-cause-query-v1: semantic widening preserves proposals, not admission.
+    decision = next(d for d in result.root_cause_retrieval.decisions
+                    if d.memory.memory_id == root_cause.memory_id)
+    assert decision.memory == root_cause
+    assert decision.decision == "candidate"
+    assert decision.semantic_score is not None
+    assert root_cause.memory_id not in {m.memory_id for m in result.root_causes}
     assert [m.memory_id for m in result.pending] == [pending.memory_id], (
         "the pending semantic pool lost its admission to another category"
     )

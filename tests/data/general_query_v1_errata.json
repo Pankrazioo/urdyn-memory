@@ -1,0 +1,8 @@
+{
+  "fixture": "general-query-fixture-v1",
+  "annotation_correction_after_first_observation": true,
+  "corrections": {
+    "note": {"admitted": ["note", "source_note"]}
+  },
+  "reason": "Both note texts contain Argo and handbook. The pre-existing strict-majority matcher admits both for this two-token query. No input, policy or implementation is changed to suppress the second match."
+}

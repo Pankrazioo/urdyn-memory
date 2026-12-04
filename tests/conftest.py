@@ -56,3 +56,26 @@ def _no_leaked_watchers(tmp_path):
     itself create."""
     yield
     _kill_watchers_under(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _real_model_must_not_inherit_synthetic_encoders(request):
+    """Detect polluters instead of clearing production caches to hide them."""
+    if request.node.get_closest_marker("real_model") is None:
+        return
+    from urdyn import _semantic
+    for encoder in _semantic._model_cache.values():
+        session = getattr(encoder, "_session", None)
+        tokenizer = getattr(encoder, "_tokenizer", None)
+        if session is not None:
+            assert type(session).__module__.startswith("onnxruntime."), type(session)
+        if tokenizer is not None:
+            assert type(tokenizer).__module__.startswith("tokenizers"), type(tokenizer)
+
+
+@pytest.fixture(autouse=True)
+def _calibrated_minilm_family(monkeypatch):
+    """Tests pin the MiniLM family: the product default is the automatic,
+    time-budgeted choice (`_semantic.choose_family`), which on an empty test
+    Brain would pick EmbeddingGemma. Family tests set the variable themselves."""
+    monkeypatch.setenv("URDYN_SEMANTIC_MODEL", "minilm")

@@ -1,0 +1,77 @@
+[
+  {
+    "name": "aster",
+    "query": "Why does Aster keep serving yesterday's product listings?",
+    "docs": {
+      "runbook.md": "# Aster operations\n\nAster maintenance inventory 0: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. \n\nAster maintenance inventory 1: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. \n\nAster maintenance inventory 2: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. \n\nAster maintenance inventory 3: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. \n\nAster catalog results stay stale because cached entries never expire.\n\nAster maintenance inventory 4: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. \n\nAster maintenance inventory 5: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. \n\nAster maintenance inventory 6: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. \n\nAster maintenance inventory 7: Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. Cabinet entries contain component identifiers, shipping labels, shelf locations and inspection dates. "
+    },
+    "gold_facts": [
+      "Aster catalog results stay stale because cached entries never expire."
+    ],
+    "semantic_scores": {
+      "runbook.md": {
+        "1": 0.4393506646156311,
+        "8": 0.43003231287002563,
+        "7": 0.4293287396430969,
+        "0": 0.4251554608345032,
+        "6": 0.42270493507385254,
+        "9": 0.4197494387626648,
+        "2": 0.41766825318336487,
+        "3": 0.4170849621295929,
+        "4": 0.4039876163005829,
+        "5": 0.3580489456653595
+      }
+    }
+  },
+  {
+    "name": "independent_numeric_change_high_overlap",
+    "query": "retry controller timeout",
+    "docs": {
+      "timeouts.md": "The staging retry controller timeout is 14 seconds. The retry controller stores this timeout in its deployment record. Operators read the deployment record before the retry controller is started. The record concerns the retry timeout and does not replace the separate request deadline. The retry controller stores this timeout in its deployment record. Operators read the deployment record before the retry controller is started. The record concerns the retry timeout and does not replace the separate request deadline. The retry controller stores this timeout in its deployment record. Operators read the deployment record before the retry controller is started. The record concerns the retry timeout and does not replace the separate request deadline.\n\nThe production retry controller timeout is 140 seconds. The retry controller stores this timeout in its deployment record. Operators read the deployment record before the retry controller is started. The record concerns the retry timeout and does not replace the separate request deadline. The retry controller stores this timeout in its deployment record. Operators read the deployment record before the retry controller is started. The record concerns the retry timeout and does not replace the separate request deadline. The retry controller stores this timeout in its deployment record. Operators read the deployment record before the retry controller is started. The record concerns the retry timeout and does not replace the separate request deadline."
+    },
+    "gold_facts": [
+      "The staging retry controller timeout is 14 seconds.",
+      "The production retry controller timeout is 140 seconds."
+    ],
+    "semantic_scores": {
+      "timeouts.md": {
+        "0": 0.92,
+        "1": 0.86
+      }
+    }
+  },
+  {
+    "name": "independent_negation_high_overlap",
+    "query": "archive restore overwrite volume",
+    "docs": {
+      "restore.md": "In the laboratory environment the archive restore operator may overwrite the local scratch volume. The restore runbook describes the archive restore safety rule for this environment. The archive restore operator checks the environment label before applying the safety rule. The recorded rule is specific to that environment. The restore runbook describes the archive restore safety rule for this environment. The archive restore operator checks the environment label before applying the safety rule. The recorded rule is specific to that environment. The restore runbook describes the archive restore safety rule for this environment. The archive restore operator checks the environment label before applying the safety rule. The recorded rule is specific to that environment.\n\nIn the production environment the archive restore operator must not overwrite the local scratch volume. The restore runbook describes the archive restore safety rule for this environment. The archive restore operator checks the environment label before applying the safety rule. The recorded rule is specific to that environment. The restore runbook describes the archive restore safety rule for this environment. The archive restore operator checks the environment label before applying the safety rule. The recorded rule is specific to that environment. The restore runbook describes the archive restore safety rule for this environment. The archive restore operator checks the environment label before applying the safety rule. The recorded rule is specific to that environment."
+    },
+    "gold_facts": [
+      "In the laboratory environment the archive restore operator may overwrite the local scratch volume.",
+      "In the production environment the archive restore operator must not overwrite the local scratch volume."
+    ],
+    "semantic_scores": {
+      "restore.md": {
+        "0": 0.93,
+        "1": 0.87
+      }
+    }
+  },
+  {
+    "name": "independent_deadlines_and_identifiers",
+    "query": "archive permit identifier expiration",
+    "docs": {
+      "permits.md": "The north archive permit ARC-N17 expires on 2031-04-10. The archive permit register records the permit identifier and the expiration date together. Operators compare the identifier with the signed archive permit before they use its expiration date for scheduling. The archive permit register records the permit identifier and the expiration date together. Operators compare the identifier with the signed archive permit before they use its expiration date for scheduling. The archive permit register records the permit identifier and the expiration date together. Operators compare the identifier with the signed archive permit before they use its expiration date for scheduling.\n\nThe south archive permit ARC-S71 expires on 2031-04-11. The archive permit register records the permit identifier and the expiration date together. Operators compare the identifier with the signed archive permit before they use its expiration date for scheduling. The archive permit register records the permit identifier and the expiration date together. Operators compare the identifier with the signed archive permit before they use its expiration date for scheduling. The archive permit register records the permit identifier and the expiration date together. Operators compare the identifier with the signed archive permit before they use its expiration date for scheduling."
+    },
+    "gold_facts": [
+      "The north archive permit ARC-N17 expires on 2031-04-10.",
+      "The south archive permit ARC-S71 expires on 2031-04-11."
+    ],
+    "semantic_scores": {
+      "permits.md": {
+        "0": 0.9,
+        "1": 0.8
+      }
+    }
+  }
+]

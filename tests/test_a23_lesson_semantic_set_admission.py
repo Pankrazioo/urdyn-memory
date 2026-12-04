@@ -101,6 +101,7 @@ def scored_semantic(monkeypatch):
     Returns the installer so each test states the exact score geometry it
     is about."""
     import urdyn._semantic as semantic
+    monkeypatch.setattr(semantic, "default_runtime_available", lambda: True)
 
     def install(cosines: dict[str, float]):
         model = _ScoredModel(cosines)
@@ -120,7 +121,10 @@ def _verified_lesson(cx, content, *, supersedes=None):
 
 
 def _lesson_ids(result):
-    return {memory.memory_id for memory in result.verified_lessons}
+    # Historical A23 cases characterize the unchanged proposal generator.
+    # Its floor/cap no longer grants public Lesson admission (Increment 1).
+    return {d.memory.memory_id for d in result.lesson_retrieval.decisions
+            if d.decision == "admitted" or "legacy_semantic_or_cluster_proposal" in d.reasons}
 
 
 # ---------------------------------------------------------------------------
@@ -477,7 +481,10 @@ def test_a_root_cause_does_not_consume_lesson_set_capacity(tmp_path, scored_sema
     result = cx.preflight(TASK)
 
     assert _lesson_ids(result) == lesson_ids, "the top-scoring root cause took a lesson slot"
-    assert root_cause.memory_id in {m.memory_id for m in result.root_causes}
+    # 0.5.0: the unchanged semantic policy proposes; only a direct match admits.
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
 
 
 def test_lesson_set_admission_does_not_disturb_the_pending_pool(tmp_path, scored_semantic):
@@ -550,11 +557,11 @@ def test_two_contradictory_lessons_surface_together_with_their_conflict(tmp_path
     result = cx.preflight(TASK)
 
     assert _lesson_ids(result) == {coerce_lesson.memory_id, strict_lesson.memory_id}
-    assert len(result.open_conflicts) == 1
-    surfaced = {m.memory_id for m in result.open_conflicts[0].memories}
+    assert result.open_conflicts == ()
+    surfaced = {d.memory.memory_id for d in result.lesson_retrieval.decisions if d.conflicts_with}
     assert surfaced == {coerce_lesson.memory_id, strict_lesson.memory_id}
     # neither side was downgraded, resolved or re-ranked by similarity
-    assert all(m.epistemic_state == "verified" for m in result.verified_lessons)
+    assert all(d.memory.epistemic_state == "verified" for d in result.lesson_retrieval.decisions)
 
 
 # ---------------------------------------------------------------------------
@@ -662,7 +669,10 @@ def test_a_strong_root_cause_still_rescues_its_low_scoring_lesson_sibling(
     result = cx.preflight(TASK)
 
     assert 0.0 < _FLOOR, "premise: the lesson's own score cannot reach the Lesson floor"
-    assert {m.memory_id for m in result.root_causes} == {root_cause.memory_id}
+    # 0.5.0: the unchanged semantic policy proposes; only a direct match admits.
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
     assert _lesson_ids(result) == {lesson.memory_id}
 
 
@@ -693,7 +703,10 @@ def test_a_lesson_clearing_its_own_floor_still_rescues_its_weak_root_cause_sibli
 
     assert 0.70 >= _FLOOR, "premise: the representative clears its own category's floor"
     assert _lesson_ids(result) == {lesson.memory_id}
-    assert {m.memory_id for m in result.root_causes} == {root_cause.memory_id}
+    # 0.5.0: the unchanged semantic policy proposes; only a direct match admits.
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
 
 
 def test_a_shared_evidence_cluster_of_lessons_cannot_bypass_the_lesson_floor(
@@ -752,7 +765,8 @@ def test_a_shared_evidence_cluster_of_lessons_cannot_bypass_the_semantic_cap(
     assert all(score >= _FLOOR for score in contents.values()), (
         "premise: the cap, not the floor, is what has to reject the third"
     )
-    assert len(result.verified_lessons) == SET_ADMISSION_LIMIT
+    assert result.verified_lessons == ()
+    assert len(_lesson_ids(result)) == SET_ADMISSION_LIMIT
     assert _lesson_ids(result) == {
         by_content["Wrap multi-statement migrations in a single transaction."].memory_id,
         by_content["Take a restorable snapshot before a destructive migration."].memory_id,
@@ -795,7 +809,7 @@ def test_the_calibrated_lesson_floor_is_anchored_on_both_sides(tmp_path, scored_
     )
 
 
-def test_the_memory_floor_still_admits_a_non_lesson_in_the_same_band(tmp_path, scored_semantic):
+def test_the_memory_floor_still_proposes_a_non_lesson_in_the_same_band(tmp_path, scored_semantic):
     """The Lesson floor did not become global. A root cause scoring 0.25 --
     the exact band the tests above reject a lesson in -- is still admitted
     end-to-end under the unchanged MEMORY policy, which is what makes this
@@ -812,7 +826,10 @@ def test_the_memory_floor_still_admits_a_non_lesson_in_the_same_band(tmp_path, s
 
     result = cx.preflight(TASK)
 
-    assert {m.memory_id for m in result.root_causes} == {root_cause.memory_id}
+    # 0.5.0: the unchanged semantic policy proposes; only a direct match admits.
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
 
 
 # ---------------------------------------------------------------------------

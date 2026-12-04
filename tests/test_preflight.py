@@ -75,12 +75,15 @@ def test_preflight_matches_the_a4_real_utility_scenario(tmp_path):
     assert not result.is_empty()
     assert len(result.known_failures) == 1
     assert "Modify token refresh handling directly." == result.known_failures[0].approach
-    assert len(result.root_causes) == 1
-    assert "Old token was reused after rotation." == result.root_causes[0].content
-    assert len(result.verified_lessons) == 1
-    assert "Use only the newly issued refresh token." == result.verified_lessons[0].content
+    # Query-relative policy: provenance proposes without direct admission.
+    assert result.root_causes == ()
+    proposals = result.root_cause_retrieval.decisions
+    assert len(proposals) == 1 and proposals[0].decision == "candidate"
+    assert proposals[0].memory.content == "Old token was reused after rotation."
+    assert result.verified_lessons == ()
+    assert any(d.memory.content == "Use only the newly issued refresh token." and d.decision == "candidate" for d in result.lesson_retrieval.decisions)
     assert len(result.recommended_validation) == 1
-    assert "Authentication tests passed." == result.recommended_validation[0].content
+    assert result.recommended_validation[0].content == "Authentication tests passed."
 
 
 def test_preflight_matches_a_paraphrased_related_task(tmp_path):
@@ -204,9 +207,11 @@ def test_shared_evidence_correlation_does_not_leak_across_unrelated_topics(tmp_p
 
     assert len(result.known_failures) == 1
     assert result.known_failures[0].task == "Refactor CSS button styles."
-    # the root cause DOES legitimately correlate here, since it shares
-    # evidence with the one attempt that *did* match this query
-    assert len(result.root_causes) == 1
+    # Shared provenance remains observable, without claiming query admission.
+    assert result.root_causes == ()
+    assert len(result.root_cause_retrieval.decisions) == 1
+    assert result.root_cause_retrieval.decisions[0].decision == "candidate"
+    assert "attempt_evidence" in result.root_cause_retrieval.decisions[0].channels
 
 
 def test_preflight_missing_evidence_reference_fails_explicitly(tmp_path):

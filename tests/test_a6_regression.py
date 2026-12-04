@@ -106,7 +106,9 @@ def test_a6_natural_paraphrase_recovers_known_failure_and_root_cause_via_preflig
 
     assert not result.is_empty()
     assert [a.attempt_id for a in result.known_failures] == [failed_attempt.attempt_id]
-    assert [m.memory_id for m in result.root_causes] == [root_cause.memory_id]
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
 
 
 def test_a6_natural_paraphrase_recovers_verified_lesson_and_validation_via_preflight(tmp_path):

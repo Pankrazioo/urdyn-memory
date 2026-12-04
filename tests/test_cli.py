@@ -109,6 +109,34 @@ def test_cli_recall_with_no_matches_reports_clearly(tmp_path, monkeypatch, capsy
     assert "No memories found" in captured.out
 
 
+def test_cli_recall_question_falls_back_to_ranked_query(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    main(["init", "dev"])
+    main(["remember", "Il pane arriva alle sei"])
+    main(["remember", "La farina si ordina il lunedì"])
+    capsys.readouterr()
+
+    exit_code = main(["recall", "quando arriva il pane"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "No exact match; ranked results:" in captured.out
+    assert "Il pane arriva alle sei" in captured.out
+    assert "farina" not in captured.out
+
+
+def test_cli_recall_exact_match_keeps_substring_results(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    main(["init", "dev"])
+    main(["remember", "Il pane arriva alle sei"])
+    capsys.readouterr()
+
+    assert main(["recall", "pane arriva"]) == 0
+    captured = capsys.readouterr()
+    assert "ranked results" not in captured.out
+    assert "Il pane arriva alle sei" in captured.out
+
+
 def test_cli_status_reports_memory_count(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     main(["init", "dev"])
@@ -258,7 +286,8 @@ def test_cli_preflight_on_unrelated_task_reports_clearly(tmp_path, monkeypatch, 
     captured = capsys.readouterr()
 
     assert exit_code == 0
-    assert "No relevant experience found." in captured.out
+    assert "No admitted experience found." in captured.out
+    assert "ROOT CAUSE SEARCH INCOMPLETE" in captured.out
 
 
 def test_cli_attempt_rejects_unknown_outcome(tmp_path, monkeypatch, capsys):

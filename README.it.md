@@ -18,13 +18,24 @@ cd /percorso/a/urdyn-memory
 python -m pip install .
 ```
 
-Poi inizializza Urdyn all'interno di un progetto:
+Poi crea un Brain all'interno di un progetto esistente:
 
 ```bash
 cd mio-progetto
-urdyn init dev
+urdyn create dev
 urdyn status
 ```
+
+`urdyn init` crea un Brain soltanto in una directory vuota o non ancora esistente; altrimenti riapre il Brain già presente. In una directory non vuota senza Brain rifiuta e indica `urdyn create`: una directory simile non è distinguibile da un progetto il cui Brain è andato perso, quindi lì un Brain non viene mai creato implicitamente. (Urdyn 0.4.0 lo creava; dalla 0.5.0 deliberatamente no.)
+
+Salva qualcosa e richiedilo con parole tue:
+
+```bash
+urdyn remember "Il pane arriva alle sei dal forno Rossi"
+urdyn recall "quando arriva il pane"
+```
+
+`recall` mostra prima le corrispondenze esatte e altrimenti passa alla ricerca ordinata. Senza indice semantico quella ricerca è lessicale: il ricordo deve contenere le parole chiave della domanda nella stessa forma. Con il [recupero semantico](#recupero-semantico) attivo, una domanda con parole diverse, come `urdyn recall "a che ora consegnano il pane"`, trova comunque il ricordo.
 
 Il motore base richiede Python 3.12+, dichiara zero dipendenze runtime obbligatorie e non necessita di alcun modello o API key.
 
@@ -56,20 +67,25 @@ Questo preserva decisioni, fallimenti, provenienza e lezioni come record distint
 - I dati canonici vivono dentro `.urdyn/` nel tuo workspace.
 - Il motore base non richiede account, servizi cloud o API key.
 - Il funzionamento base non carica automaticamente dati all'esterno e non scarica modelli.
-- `urdyn init` aggiunge automaticamente `.urdyn/` al `.gitignore` del progetto.
+- `urdyn create`/`urdyn init` aggiungono `.urdyn/` al `.gitignore` della directory (regole e terminatori di riga esistenti conservati, nessuna duplicazione, mai scrittura attraverso un `.gitignore` symlink). Se Git è disponibile chiedono a Git di confermare che i file del Brain sono ignorati, e rifiutano di creare il Brain se Git traccia già file sotto `.urdyn/` o se una regola lo re-include esplicitamente; l'indice Git non viene mai modificato. Senza Git la voce viene scritta e dichiarata non verificata. Una voce `.gitignore` evita soltanto i commit accidentali: non è cifratura, controllo degli accessi né protezione di dati già pubblicati.
 - Il seed di un documento conserva localmente in `.urdyn/` il contenuto osservato; non lo invia altrove.
 
 L'extra semantico opzionale è l'eccezione esplicita all'assenza di download: il suo setup scarica da Hugging Face un modello di embedding con versione fissata.
 
 ## 🤖 Funziona con gli strumenti AI
 
-Qualunque strumento AI o coding agent con accesso alla shell può usare Urdyn attraverso la CLI pubblica. Gli strumenti senza accesso alla shell possono ricevere il contesto che esporti e fornisci loro manualmente.
+Collega qualsiasi client MCP (Claude Code, Claude Desktop, Codex, Cursor, ...) a un Brain:
+
+```bash
+claude mcp add urdyn -- urdyn mcp --brain /percorso/assoluto/mio-progetto
+```
+
+L'agente cerca in un solo pacchetto a budget i record, i tuoi ricordi e i documenti del progetto, legge altro testo attorno a un passaggio e scrive ricordi propri, attribuiti e non verificati. Vedi [docs/mcp.md](docs/mcp.md) per ogni client, le opzioni e il confine di fiducia: il client non è confinato, il grant limita solo ciò che fanno gli strumenti MCP. Un launcher Linux sperimentale può confinare l'intero client ([docs/confined-client.md](docs/confined-client.md)). Gli agenti con accesso alla shell possono usare anche la CLI pubblica, e qualsiasi strumento può ricevere il contesto esportato.
 
 ```text
 AI / strumento
-   │
+   │  MCP (urdyn mcp) · CLI · API Python · urdyn export
    ▼
-CLI pubblica / API Python di Urdyn
    │
    ▼
 validazione · provenienza · regole della memoria
@@ -78,7 +94,11 @@ validazione · provenienza · regole della memoria
 .urdyn/
 ```
 
-Questo è un confine di integrazione generico, non un'integrazione automatica con i provider. Urdyn 0.4.0 non include adapter specifici per provider, supporto MCP, curatela autonoma o invocazione automatica. Gli strumenti AI devono usare la CLI/API pubblica e non modificare mai direttamente `.urdyn/`.
+Questo è un confine di integrazione generico, non un'integrazione automatica con i provider: Urdyn non include adapter specifici per provider né curatela autonoma. Gli strumenti AI usano `urdyn mcp`, la CLI o l'API pubblica e non modificano mai direttamente `.urdyn/`.
+
+## 🧭 Motherboard (sperimentale)
+
+Un Brain contiene un progetto. La **Motherboard** contiene la base del mondo dell'utente, fuori da ogni Brain: chi è l'utente, le persone, i luoghi, i dispositivi e i progetti di cui parla, con i loro alias in qualsiasi lingua, e come sono collegati. Con il profilo di recupero `integrated_context` decide quali corrispondenze lessicali contano: una richiesta su un ristorante non porta dentro i record di un altro che condivide solo una parola. Le voci apprese dai ricordi restano `proposed` finché il proprietario non le conferma. Vedi [docs/motherboard-context.md](docs/motherboard-context.md) (in inglese).
 
 ## File di progetti esistenti
 
@@ -110,7 +130,7 @@ urdyn watch stop
 
 `urdyn init dev` abilita e avvia il watcher. Osserva ogni Source già tracciata più tutto ciò che la stessa scoperta delimitata e filtrata per la privacy propone al momento — incluso un file appena creato che nessuno ha ancora sottoposto a seed, non solo i file che hanno già una storia tracciata. I file già tracciati sono controllati con una cadenza rapida e adattiva (fino a ogni 2 secondi durante l'attività); accorgersi di un file nuovo mai visto prima usa una cadenza più lenta (circa ogni 10 secondi), perché nulla riguardo un file senza una base di confronto può andare perso trovandolo un po' più tardi. Le modifiche creano record Source/Observation/Evidence, mai Memory automatica o altra conoscenza canonica, e restano locali. `urdyn watch stop` lo ferma e lo disabilita in modo persistente.
 
-Il watcher è validato e supportato su Linux in questa release. Limiti noti della 0.4.0:
+Il watcher è validato e supportato su Linux in questa release. Limiti noti:
 
 - Cancellazioni e rinomini non sono tracciati. La storia esistente viene conservata e un file rinominato inizia una nuova storia Source.
 - Non è un servizio di avvio del sistema. Dopo un riavvio, il successivo comando `urdyn` normale riavvia un watcher abilitato e ricontrolla i file già tracciati.
@@ -125,7 +145,8 @@ Registrare Evidence non crea mai automaticamente Memory, Lesson o Skill. Un READ
 ## 🧩 Profili
 
 ```bash
-urdyn init [general|dev|lab]
+urdyn create [general|dev|lab]   # in un progetto esistente
+urdyn init [general|dev|lab]     # in una directory vuota o nuova
 ```
 
 | Profilo | Comportamento implementato |
@@ -181,32 +202,62 @@ pip install "urdyn-memory[semantic]"
 urdyn semantic setup
 ```
 
-Il setup scarica un modello di embedding con versione fissata e costruisce un indice locale derivato accanto all'archivio canonico. L'indice è ricostruibile; quando il recupero semantico non è disponibile, i dati canonici restano intatti e Urdyn torna al recupero lessicale.
+Il setup scarica un modello di embedding con versione fissata e costruisce un indice locale derivato accanto all'archivio canonico. Per impostazione predefinita (`URDYN_SEMANTIC_MODEL=auto`) Urdyn misura la macchina e sceglie [EmbeddingGemma-300m](https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX) (ONNX int8, più preciso) quando la costruzione dell'indice è stimata sotto i dieci minuti, altrimenti il più leggero [MiniLM](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) multilingue; `minilm` o `embeddinggemma` ne scelgono uno esplicitamente. Entrambi sono fissati a revisioni e digest precisi; le licenze sono nelle loro model card (EmbeddingGemma segue i Gemma Terms of Use). Gli encoder usano un acceleratore quando ONNX Runtime ne offre uno, con ritorno alla CPU. I modelli non sono ridistribuiti con Urdyn. Vedi [modelli semantici](docs/semantic-models.md) (in inglese). L'indice è ricostruibile; quando il recupero semantico non è disponibile, i dati canonici restano intatti e Urdyn torna al recupero lessicale.
 
 Per i documenti di progetto seminati, la rilevanza semantica viene calcolata alla granularità dei chunk di testo derivati invece che sui documenti interi: un documento lungo viene suddiviso in segmenti delle dimensioni di un paragrafo, ciascuno con il proprio embedding, e un documento diventa idoneo al recupero in base al miglior punteggio tra i propri chunk correnti. Questo permette a un documento lungo e multi-argomento di emergere su una query che corrisponde a una sola delle sue sezioni, mentre l'ammissione resta comunque limitata a un piccolo numero di documenti distinti per query, così che un documento lungo non possa monopolizzare lo spazio a scapito di ogni altro documento seminato. I chunk sono sempre derivati e ricostruiti dallo stesso testo canonico del documento; non vengono mai memorizzati come un tipo di record a sé stante e non hanno un'autorità propria indipendente dal documento da cui provengono.
 
 ## 🛠 Ambito attuale e limiti
 
-Urdyn 0.4.0 è una release alpha. Attualmente non include:
+Urdyn è software alpha (release 0.5.0). Attualmente non include:
 
 - sincronizzazione cloud;
 - GUI o applicazione desktop;
-- adapter nativi per provider o integrazione MCP;
+- adapter nativi per provider (l'integrazione è MCP: vedi [docs/mcp.md](docs/mcp.md));
 - curatela autonoma della memoria guidata dall'AI;
 - acquisizione automatica delle conversazioni;
 - import/export completo dell'archivio di memoria.
 
 Il confine CLI/API è deliberato: Urdyn fornisce il motore di memoria e le sue regole, mentre una persona o uno strumento esterno decide cosa registrare e quando consultarlo.
 
+## Backend semantico locale esterno (sperimentale)
+
+Dalla 0.5.0 l'API sperimentale espone `SemanticBackend`, `SemanticBackendIdentity` e `Urdyn.configure_semantic_backend(backend)`. Il backend è associato **alla singola istanza** Urdyn e deve essere riconfigurato dopo una nuova `open()` o `init()`. `available()` controlla la disponibilità locale senza rete; `encode(texts)` restituisce un vettore finito e non nullo per testo. Urdyn convalida tipo, cardinalità e larghezza, converte in `float32` rifiutando valori non finiti e righe nulle, normalizza secondo il contratto versionato `l2-scaled-f64-v1` e continua a gestire indice, recupero e fallback. `SemanticBackendIdentity.normalization` segue per default questo contratto; il valore legacy `l2` è rifiutato. Un indice costruito con il contratto precedente `l2` non viene letto né aggiornato: va ricostruito esplicitamente con `semantic_setup()`, senza toccare la memoria canonica. Se durante una richiesta la lettura semantica fallisce, la risposta è interamente lessicale e lo dichiara (`unavailable`), senza cambiare il significato di `semantic_state()`. Il backend Python ONNX esistente resta predefinito se non viene configurato nulla.
+
+Per ora sono accettate soltanto identità degli artifact MiniLM alla revisione già calibrata, con 384 dimensioni. Il contratto richiede SHA-256 di modello e tokenizer e un identificatore stabile della politica di encoding (compresi batching e padding): tutti entrano nell'identità persistita dell'indice. Per l'artifact ARM64 e il tokenizer Urdyn controlla gli hash pubblici fissati. Il valore `provider` distingue implementazioni la cui equivalenza non è stata provata. Il client deve verificare gli hash **dei file effettivi** prima di dichiarare `available()`. Il contratto è riutilizzabile da qualsiasi client, ma **non abilita automaticamente nuovi modelli** con soglie di ammissione non calibrate. L'extra `semantic-backend` installa solo NumPy; il pacchetto base conserva zero dipendenze runtime obbligatorie. Questa API è sperimentale e non è ancora inclusa in una release su PyPI.
+
+```python
+from urdyn import Urdyn
+
+brain = Urdyn.open("/percorso/al/brain")
+brain.configure_semantic_backend(backend)  # implementa SemanticBackend
+brain.semantic_setup()  # ricostruisce l'indice derivato
+```
+
+## 💾 Backup, ripristino e compatibilità
+
+```python
+from urdyn import backup
+
+backup.create_backup("my-project", "my-project-backup.zip")
+backup.restore_backup("my-project", "my-project-backup.zip")
+```
+
+Il ripristino passa da uno staging, è atomico, conserva il Brain precedente e rifiuta l'archivio di un Brain diverso. I Brain scritti da Urdyn 0.1.0–0.4.0 si aprono senza modifiche; gli store Cortex dell'epoca di sviluppo sono rifiutati, mai migrati implicitamente. L'indice full-text si verifica e si ricostruisce esplicitamente con `urdyn search-index status|rebuild`, che recupera anche un indice danneggiato dopo una copia di sicurezza. Vedi [backup e ripristino](docs/backup-and-recovery.md), [indice di ricerca](docs/search-index.md) e [compatibilità](docs/compatibility.md) (documentazione in inglese).
+
+## 📚 Documentazione
+
+In inglese: [Getting started](docs/getting-started.md) · [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [Agenti AI](docs/agent-integration.md) · [MCP](docs/mcp.md) · [Modelli semantici](docs/semantic-models.md) · [Motherboard](docs/motherboard-context.md) · [Architettura](docs/architecture.md) · [Contratto di storage](docs/storage-contract.md) · [Sicurezza e privacy](docs/security-and-privacy.md) · [Changelog](CHANGELOG.md) · [Contributi](CONTRIBUTING.md) · [Segnalazioni di sicurezza](SECURITY.md)
+
 ## Sviluppo
 
 ```bash
-uv sync --extra semantic
+uv sync --frozen --all-extras
 uv run pytest
 HF_HUB_OFFLINE=1 uv run pytest -m real_model
 uv build
 ```
-La suite completa esercita anche il backend semantico opzionale, quindi l’ambiente di sviluppo installa l’extra semantic. Il pacchetto base continua a non avere dipendenze runtime obbligatorie.
+
+La suite completa esercita il backend semantico opzionale, quindi l'ambiente di sviluppo installa l'extra semantico. Il pacchetto base resta senza dipendenze runtime obbligatorie. I test `real_model` vengono saltati se il modello fissato non è già nella cache locale. Vedi [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Lo sviluppo richiede Python 3.12+ e [uv](https://docs.astral.sh/uv/).
 

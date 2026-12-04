@@ -1,0 +1,296 @@
+{
+  "version": "general-query-fixture-v1",
+  "brains": {
+    "alpha": {
+      "entity": "Argo",
+      "entries": [
+        {
+          "id": "note",
+          "kind": "note",
+          "text": "Argo handbook contains amber instructions.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "decision",
+          "kind": "decision",
+          "text": "Argo protocol selects violet.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "lesson",
+          "kind": "lesson",
+          "text": "Argo migration needs verified rollback.",
+          "state": "verified"
+        },
+        {
+          "id": "root_cause",
+          "kind": "root_cause",
+          "text": "Argo cache entries never expire.",
+          "state": "inferred"
+        },
+        {
+          "id": "pending",
+          "kind": "pending",
+          "text": "Argo certificate renewal awaits review.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "question",
+          "kind": "question",
+          "text": "Argo capacity question remains open.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "invariant",
+          "kind": "invariant",
+          "text": "Argo safety requires encrypted backups.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "environment",
+          "kind": "environment",
+          "text": "Argo runtime requires Python313.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "invalidation",
+          "kind": "invalidation",
+          "text": "Argo obsolete assumption is withdrawn.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "old_environment",
+          "kind": "environment",
+          "text": "Argo discontinued bronze runtime.",
+          "superseded_by": "environment",
+          "state": "user_asserted"
+        },
+        {
+          "id": "unverified_lesson",
+          "kind": "lesson",
+          "text": "Argo inferred migration hypothesis.",
+          "state": "inferred"
+        },
+        {
+          "id": "source_note",
+          "kind": "note",
+          "text": "Argo provenance references the handbook.",
+          "source": "handbook.md",
+          "state": "user_asserted"
+        }
+      ]
+    },
+    "beta": {
+      "entity": "Argo",
+      "entries": [
+        {
+          "id": "note",
+          "kind": "note",
+          "text": "Argo handbook contains amber instructions.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "decision",
+          "kind": "decision",
+          "text": "Argo protocol selects violet.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "lesson",
+          "kind": "lesson",
+          "text": "Argo migration needs verified rollback.",
+          "state": "verified"
+        },
+        {
+          "id": "root_cause",
+          "kind": "root_cause",
+          "text": "Argo cache entries never expire.",
+          "state": "inferred"
+        },
+        {
+          "id": "pending",
+          "kind": "pending",
+          "text": "Argo certificate renewal awaits review.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "question",
+          "kind": "question",
+          "text": "Argo capacity question remains open.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "invariant",
+          "kind": "invariant",
+          "text": "Argo safety requires encrypted backups.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "environment",
+          "kind": "environment",
+          "text": "Argo runtime requires Python312.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "invalidation",
+          "kind": "invalidation",
+          "text": "Argo obsolete assumption is withdrawn.",
+          "state": "user_asserted"
+        },
+        {
+          "id": "old_environment",
+          "kind": "environment",
+          "text": "Argo discontinued bronze runtime.",
+          "superseded_by": "environment",
+          "state": "user_asserted"
+        },
+        {
+          "id": "unverified_lesson",
+          "kind": "lesson",
+          "text": "Argo inferred migration hypothesis.",
+          "state": "inferred"
+        },
+        {
+          "id": "source_note",
+          "kind": "note",
+          "text": "Argo provenance references the handbook.",
+          "source": "handbook.md",
+          "state": "user_asserted"
+        }
+      ]
+    }
+  },
+  "conflicts": [
+    [
+      "note",
+      "decision"
+    ]
+  ],
+  "source_versions": [
+    "Argo handbook records amber.",
+    "Argo handbook records violet."
+  ],
+  "queries": [
+    {
+      "id": "environment",
+      "text": "Argo runtime",
+      "kinds": [
+        "environment"
+      ],
+      "admitted": [
+        "environment"
+      ]
+    },
+    {
+      "id": "note",
+      "text": "Argo handbook",
+      "kinds": [
+        "note"
+      ],
+      "admitted": [
+        "note"
+      ]
+    },
+    {
+      "id": "decision",
+      "text": "Argo protocol",
+      "kinds": [
+        "decision"
+      ],
+      "admitted": [
+        "decision"
+      ]
+    },
+    {
+      "id": "lesson",
+      "text": "Argo migration",
+      "kinds": [
+        "lesson"
+      ],
+      "admitted": [
+        "lesson"
+      ],
+      "candidate": [
+        "unverified_lesson"
+      ]
+    },
+    {
+      "id": "root",
+      "text": "Argo cache",
+      "kinds": [
+        "root_cause"
+      ],
+      "admitted": [
+        "root_cause"
+      ]
+    },
+    {
+      "id": "pending",
+      "text": "Argo certificate",
+      "kinds": [
+        "pending"
+      ],
+      "admitted": [
+        "pending"
+      ]
+    },
+    {
+      "id": "question",
+      "text": "Argo capacity",
+      "kinds": [
+        "question"
+      ],
+      "admitted": [
+        "question"
+      ]
+    },
+    {
+      "id": "invariant",
+      "text": "Argo safety",
+      "kinds": [
+        "invariant"
+      ],
+      "admitted": [
+        "invariant"
+      ]
+    },
+    {
+      "id": "invalidation",
+      "text": "Argo obsolete",
+      "kinds": [
+        "invalidation"
+      ],
+      "admitted": [
+        "invalidation"
+      ]
+    },
+    {
+      "id": "historical",
+      "text": "discontinued bronze",
+      "kinds": [
+        "environment"
+      ],
+      "include_history": true,
+      "admitted": [],
+      "candidate": [
+        "old_environment"
+      ]
+    },
+    {
+      "id": "negative",
+      "text": "tropical penguins orbit Neptune",
+      "admitted": []
+    },
+    {
+      "id": "paraphrase",
+      "text": "Which interpreter must execute Argo?",
+      "kinds": [
+        "environment"
+      ],
+      "admitted": [],
+      "semantic_candidate": [
+        "environment"
+      ]
+    }
+  ]
+}

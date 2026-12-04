@@ -1,0 +1,127 @@
+"""`urdyn mcp`: the bridge served over stdio, and notes (memories saved outside the bridge)."""
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from urdyn import Urdyn
+from urdyn.system.bridge_stdio import StdioBroker, grant_for, serve
+
+INIT = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+        'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}}
+
+
+def _call(identity, name, **arguments):
+    return {'jsonrpc': '2.0', 'id': identity, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}}
+
+
+def _session(broker, *messages):
+    """Run one stdio session; return responses by id (tool results decoded)."""
+    stdin = io.BytesIO(b''.join(json.dumps(m).encode() + b'\n' if isinstance(m, dict) else m for m in messages))
+    stdout = io.BytesIO()
+    serve(broker, stdin, stdout)
+    out = {}
+    for line in stdout.getvalue().splitlines():
+        response = json.loads(line)
+        result = response.get('result') or {}
+        if 'content' in result:
+            out[response['id']] = (json.loads(result['content'][0]['text']), result['isError'])
+        else:
+            out[response['id']] = response
+    return out
+
+
+@pytest.fixture
+def brain(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
+    b = Urdyn.create(tmp_path / 'osteria', 'general')
+    return b
+
+
+def test_tools_over_stdio_and_read_only(brain):
+    out = _session(StdioBroker(grant_for(brain)), INIT, {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+                   {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
+    names = {t['name'] for t in out[2]['result']['tools']}
+    assert {'memory_search', 'memory_context', 'memory_read', 'document_read', 'memory_write'} <= names
+    read_only = _session(StdioBroker(grant_for(brain, write=False)), INIT, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
+    assert 'memory_write' not in {t['name'] for t in read_only[2]['result']['tools']}
+
+
+def test_grant_is_bound_by_the_host(brain, tmp_path):
+    grant = grant_for(brain, project='cucina')
+    assert grant.project == 'cucina' and grant.scope == 'project:cucina'
+    assert grant.archive_root == tmp_path / 'state' / 'urdyn' / 'bridge' / brain.urdyn_id
+    assert not grant.archive_root.is_relative_to(brain.path)
+    assert grant_for(brain).project == 'osteria'  # default: the directory name
+    with pytest.raises(ValueError):
+        import getpass
+        grant_for(brain, agent=getpass.getuser())
+
+
+def test_notes_bring_terminal_memories_to_agents(brain):
+    kept = brain.remember('Il fornitore del pesce è Mario, consegna il martedì.', kind='decision')
+    old = brain.remember('Il pane arriva alle sette.', kind='note')
+    brain.remember('Il pane arriva alle sei.', kind='note', supersedes=old.memory_id)
+    out = _session(StdioBroker(grant_for(brain)), INIT,
+                   _call(2, 'memory_search', text='fornitore del pesce'),
+                   _call(3, 'memory_read', memory_id=kept.memory_id),
+                   _call(4, 'memory_search', text='quando arriva il pane'),
+                   _call(5, 'memory_read', memory_id=old.memory_id))
+    packet, error = out[2]
+    assert not error
+    assert [(n['memory_id'], n['kind'], n['match']) for n in packet['notes']] == [(kept.memory_id, 'decision', 'words')]
+    assert packet['notes'][0]['value'] == kept.content
+    note, error = out[3]
+    assert not error and note['note']['value'] == kept.content
+    bread = [n['value'] for n in out[4][0].get('notes', [])]
+    assert bread == ['Il pane arriva alle sei.']  # superseded history is not a current note
+    assert out[5][1]  # nor readable as one
+
+
+def test_brains_without_notes_keep_the_same_packet(brain):
+    out = _session(StdioBroker(grant_for(brain)), INIT,
+                   _call(2, 'memory_write', key='chiusura', value='Il lunedì il ristorante è chiuso.', role='decision',
+                         source='detto dal titolare'),
+                   _call(3, 'memory_search', text='quando è chiuso il ristorante'))
+    receipt, error = out[2]
+    assert not error and receipt['origin'] == 'inferred'
+    packet, _ = out[3]
+    assert 'notes' not in packet  # agent records are items, never notes
+    assert [i['memory_id'] for i in packet['items']] == [receipt['memory_id']]
+
+
+def test_long_notes_are_cut_and_budget_holds(brain):
+    long = 'Procedura di chiusura cassa: ' + ' '.join(f'passo {i} controllare il fondo cassa' for i in range(200))
+    brain.remember(long, kind='note')
+    packet, _ = _session(StdioBroker(grant_for(brain)), INIT, _call(2, 'memory_search', text='chiusura cassa fondo'))[2]
+    assert len(packet['notes'][0]['value']) == StdioBroker.NOTE_CHARS and packet['notes'][0]['value'].endswith('…')
+    assert packet['used'] <= packet['budget']
+
+
+def test_bad_input_does_not_stop_the_server(brain):
+    stdin = io.BytesIO(json.dumps(INIT).encode() + b'\n{not json}\n' + b'x' * 70000 + b'\n\n'
+                       + json.dumps({'jsonrpc': '2.0', 'id': 9, 'method': 'ping'}).encode() + b'\n')
+    stdout = io.BytesIO()
+    serve(StdioBroker(grant_for(brain)), stdin, stdout)
+    responses = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert [r.get('error', {}).get('code') for r in responses] == [None, -32700, -32600, None]
+    assert responses[-1] == {'jsonrpc': '2.0', 'id': 9, 'result': {}}
+
+
+def test_cli_serves_mcp_on_stdio(brain, tmp_path):
+    brain.remember('La password del wifi è sul frigo.', kind='note')
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src') + os.pathsep + os.environ.get('PYTHONPATH', ''),
+               XDG_STATE_HOME=str(tmp_path / 'state'))
+    messages = b''.join(json.dumps(m).encode() + b'\n' for m in (INIT, _call(2, 'memory_search', text='wifi')))
+    run = subprocess.run([sys.executable, '-c', 'from urdyn._cli import main; raise SystemExit(main())', 'mcp'],
+                         input=messages, capture_output=True, cwd=brain.path, env=env, timeout=120)
+    assert run.returncode == 0, run.stderr
+    lines = [json.loads(line) for line in run.stdout.splitlines()]  # stdout carries only the protocol
+    assert [r['id'] for r in lines] == [1, 2]
+    packet = json.loads(lines[1]['result']['content'][0]['text'])
+    assert packet['notes'][0]['value'] == 'La password del wifi è sul frigo.'
+    assert b'urdyn mcp: Brain' in run.stderr

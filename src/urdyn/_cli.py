@@ -14,18 +14,34 @@ returning exactly what the caller wrote.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 
 from . import _watcher
 from ._attempt import VALID_OUTCOMES
 from ._context import DEFAULT_CONTEXT_BUDGET
-from ._errors import UrdynError
+from ._errors import UrdynError, UrdynNotFoundError
 from ._evidence import DEFAULT_EVIDENCE_KIND, VALID_EVIDENCE_KINDS
 from ._manifest import CANONICAL_PROFILES, PROFILE_DEV
 from ._memory import DEFAULT_KIND, VALID_KINDS
 from ._source import SEED_UNCHANGED
 from ._terminal import terminal_safe_text as _safe
 from ._workspace import DEFAULT_RECALL_LIMIT, Urdyn
+
+
+def _shown(memory) -> str:
+    """Memory text for people: an agent record (written over MCP) shows its
+    value, key and author instead of its canonical JSON."""
+    content = memory.content
+    if content.startswith("{") and '"schema":"urdyn-operational-v1"' in content:
+        import json
+        try:
+            record = json.loads(content)
+            value = record["value"] if isinstance(record["value"], str) else json.dumps(record["value"], ensure_ascii=False)
+            return _safe(f"{value}  (agent record {record['key']}, by {record['proposer']})")
+        except (ValueError, KeyError, TypeError):
+            pass
+    return _safe(content)
 
 
 def _discover_and_supervise() -> Urdyn:
@@ -117,8 +133,14 @@ class _SafeArgumentParser(argparse.ArgumentParser):
 def _build_parser() -> argparse.ArgumentParser:
     parser = _SafeArgumentParser(prog="urdyn", description="Urdyn Memory Engine")
     subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("json", help="Versioned Engine JSON operations", add_help=False)
+    subparsers.add_parser("documents", help="Inspect and resolve document passages (versioned JSON)", add_help=False)
+    subparsers.add_parser("motherboard", help="Create and maintain the user/organization Motherboard profile", add_help=False)
+    subparsers.add_parser("mcp", help="Serve this Brain to an AI client over MCP (stdio)", add_help=False)
 
-    init_parser = subparsers.add_parser("init", help="Initialize a Urdyn workspace")
+    init_parser = subparsers.add_parser(
+        "init", help="Create a Brain in an empty or new directory, or re-open the existing one (use create in a non-empty project)"
+    )
     init_parser.add_argument(
         "profile",
         nargs="?",
@@ -126,6 +148,9 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=sorted(CANONICAL_PROFILES),
         help="Workspace profile (default: general)",
     )
+
+    create_parser = subparsers.add_parser("create", help="Explicitly create a new Brain in a project directory")
+    create_parser.add_argument("profile", nargs="?", default="general", choices=sorted(CANONICAL_PROFILES))
 
     subparsers.add_parser("status", help="Show the current Urdyn workspace status")
 
@@ -313,6 +338,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Workspace-relative path of one source to inspect, with its full observation history",
     )
 
+    # The derived FTS5 search index: observe it, rebuild it on request.
+    search_index_parser = subparsers.add_parser(
+        "search-index", help="Check or explicitly rebuild the derived full-text search index"
+    )
+    search_index_subparsers = search_index_parser.add_subparsers(dest="search_index_command", required=True)
+    search_index_subparsers.add_parser("status", help="Check the search index against canonical data (no writes)")
+    search_index_subparsers.add_parser("rebuild", help="Rebuild the search index from canonical data")
+
     semantic_parser = subparsers.add_parser(
         "semantic", help="Manage the optional semantic retrieval channel"
     )
@@ -335,17 +368,48 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _locate_brain_root(start: Path) -> Path:
+    """The nearest directory holding a `.urdyn` directory,
+    found WITHOUT opening the Brain (same walk as `Urdyn.discover`)."""
+    current = start.resolve()
+    for candidate in (current, *current.parents):
+        if (candidate / ".urdyn").is_dir():
+            return candidate
+    raise UrdynNotFoundError(
+        f"No Urdyn workspace found in {current} or any parent directory. "
+        "Create one with 'urdyn create' (or 'urdyn init' in an empty directory)."
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
+    effective_argv = sys.argv[1:] if argv is None else argv
+    if effective_argv and effective_argv[0] == "json":
+        from ._engine_cli import main as engine_main
+        return engine_main(effective_argv[1:])
+    if effective_argv and effective_argv[0] == "motherboard":
+        from .system.motherboard_cli import main as motherboard_main
+        return motherboard_main(effective_argv[1:])
+    if effective_argv and effective_argv[0] == "mcp":
+        from .system.bridge_stdio import main as mcp_main
+        return mcp_main(effective_argv[1:])
+    if effective_argv and effective_argv[0] == "documents":
+        from ._document_cli import main as document_main
+        return document_main(effective_argv[1:])
     parser = _build_parser()
     args = parser.parse_args(argv)
 
     try:
-        if args.command == "init":
-            cx = Urdyn.init(".", args.profile)
+        if args.command in {"init", "create"}:
+            cx = (Urdyn.create if args.command == "create" else Urdyn.init)(".", args.profile)
             # The path is filesystem-derived, not Urdyn-validated: a
             # directory name can hold anything, so it is data.
             print(f"Initialized Urdyn workspace at {_safe(str(cx.path))}")
             print(f"Profile: {_safe(cx.profile)}")
+            # Say what is actually known about keeping `.urdyn/` out
+            # of Git -- verified, not a repository, or NOT verified -- and
+            # what a .gitignore entry is not. Never a silent success.
+            if cx._git_protection is not None:
+                print(f"Git protection: {_safe(cx._git_protection.describe())}")
             # (A43) `dev` is the only profile that starts a background
             # process automatically, and it says so plainly every time --
             # background observation must never be silent. `general`/`lab`
@@ -386,6 +450,8 @@ def main(argv: list[str] | None = None) -> int:
             # loaded, nothing is embedded, no network is touched and
             # nothing is refreshed -- `status` observes, it never repairs.
             print(f"Semantic: {cx.semantic_state().describe()}")
+            # Same rule: a full check of the derived FTS5 index, no writes, no repair.
+            print(f"Search index: {_safe(cx.search_index_state().describe())}")
             # (A43) One line, `dev` only, derived from a single lock probe
             # -- see `_watcher.status_lines`. Absent entirely outside
             # `dev`, so this command's output is unchanged there.
@@ -469,10 +535,16 @@ def main(argv: list[str] | None = None) -> int:
             cx = _discover_and_supervise()
             results = cx.recall(args.query, limit=args.limit, include_superseded=args.include_superseded)
             if not results:
-                print("No memories found.")
-                return 0
+                # No exact substring: fall back to the ranked general query,
+                # so a natural question still finds the memory it is about.
+                ranked = cx.query(args.query, limit=args.limit, include_history=args.include_superseded)
+                if not ranked.hits:
+                    print("No memories found.")
+                    return 0
+                print("No exact match; ranked results:")
+                results = [hit.memory for hit in ranked.hits]
             for memory in results:
-                print(f"[{memory.memory_id}] {_safe(memory.content)}")
+                print(f"[{memory.memory_id}] {_shown(memory)}")
             return 0
 
         if args.command == "timeline":
@@ -484,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
             current_ids = {memory.memory_id for memory in cx.state(kind=args.kind)}
             for memory in history:
                 status = "current" if memory.memory_id in current_ids else "superseded"
-                print(f"[{memory.memory_id}] ({status}) {_safe(memory.content)}")
+                print(f"[{memory.memory_id}] ({status}) {_shown(memory)}")
             return 0
 
         if args.command == "attempt":
@@ -497,8 +569,40 @@ def main(argv: list[str] | None = None) -> int:
             cx = _discover_and_supervise()
             result = cx.preflight(args.task)
             _print_retrieval(result.retrieval)
+            root_view = result.root_cause_retrieval
+            if root_view is not None:
+                if not root_view.complete:
+                    print("ROOT CAUSE SEARCH INCOMPLETE: " + ", ".join(root_view.incomplete_reasons))
+                elif root_view.abstained:
+                    print("ROOT CAUSE ADMISSION ABSTAINED: no direct match")
+                candidates = [d for d in root_view.decisions if d.decision == "candidate"]
+                if candidates:
+                    print("ROOT CAUSE CANDIDATES — UNCORROBORATED FOR THIS QUERY")
+                    for decision in candidates:
+                        memory = decision.memory
+                        print(f"- [{memory.memory_id}] {_shown(memory)}")
+                        print("  reasons: " + ", ".join(decision.reasons))
+                        if decision.conflicts_with:
+                            print("  CONFLICTS WITH " + ", ".join(decision.conflicts_with))
+            lesson_view = result.lesson_retrieval
+            if lesson_view is not None:
+                if not lesson_view.complete:
+                    print("LESSON SEARCH INCOMPLETE: " + ", ".join(lesson_view.incomplete_reasons))
+                elif lesson_view.abstained:
+                    print("LESSON ADMISSION ABSTAINED: no direct match")
+                candidates = [d for d in lesson_view.decisions if d.decision == "candidate"]
+                if candidates:
+                    print("LESSON CANDIDATES — UNCORROBORATED FOR THIS QUERY")
+                    for decision in candidates:
+                        print(f"- [{decision.memory.memory_id}] {_shown(decision.memory)}")
+                        print("  reasons: " + ", ".join(decision.reasons))
+                        if decision.conflicts_with:
+                            print("  CONFLICTS WITH " + ", ".join(decision.conflicts_with))
+                for decision in lesson_view.decisions:
+                    for match in decision.skill_matches:
+                        print(f"LESSON [{decision.memory.memory_id}] MATCH: Skill [{match.skill_id}] field={match.field}; conditions not evaluated; execution not authorized")
             if result.is_empty():
-                print("No relevant experience found.")
+                print("No admitted experience found.")
                 return 0
             if result.known_failures:
                 print("KNOWN FAILURES")
@@ -507,11 +611,11 @@ def main(argv: list[str] | None = None) -> int:
             if result.root_causes:
                 print("ROOT CAUSES")
                 for memory in result.root_causes:
-                    print(f"- [{memory.memory_id}] {_safe(memory.content)}")
+                    print(f"- [{memory.memory_id}] {_shown(memory)}")
             if result.verified_lessons:
                 print("VERIFIED LESSONS")
                 for memory in result.verified_lessons:
-                    print(f"- [{memory.memory_id}] {_safe(memory.content)}")
+                    print(f"- [{memory.memory_id}] {_shown(memory)}")
             if result.recommended_validation:
                 print("RECOMMENDED VALIDATION")
                 for evidence in result.recommended_validation:
@@ -519,15 +623,15 @@ def main(argv: list[str] | None = None) -> int:
             if result.invariants:
                 print("INVARIANTS")
                 for memory in result.invariants:
-                    print(f"- [{memory.memory_id}] {_safe(memory.content)}")
+                    print(f"- [{memory.memory_id}] {_shown(memory)}")
             if result.pending:
                 print("PENDING")
                 for memory in result.pending:
-                    print(f"- [{memory.memory_id}] {_safe(memory.content)}")
+                    print(f"- [{memory.memory_id}] {_shown(memory)}")
             if result.open_invalidations:
                 print("OPEN INVALIDATIONS")
                 for memory in result.open_invalidations:
-                    print(f"- [{memory.memory_id}] {_safe(memory.content)}")
+                    print(f"- [{memory.memory_id}] {_shown(memory)}")
             if result.open_conflicts:
                 print("OPEN CONFLICTS")
                 for view in result.open_conflicts:
@@ -538,8 +642,8 @@ def main(argv: list[str] | None = None) -> int:
                     # data and go through the same `terminal_safe_text`
                     # boundary as every other field here (A14.S).
                     memory_a, memory_b = view.memories
-                    print(f"- [{memory_a.memory_id}] {_safe(memory_a.content)}")
-                    print(f"  <-> [{memory_b.memory_id}] {_safe(memory_b.content)}")
+                    print(f"- [{memory_a.memory_id}] {_shown(memory_a)}")
+                    print(f"  <-> [{memory_b.memory_id}] {_shown(memory_b)}")
             return 0
 
         if args.command == "context":
@@ -695,6 +799,31 @@ def main(argv: list[str] | None = None) -> int:
                 # never on storage).
                 for line in evidence.content.split("\n"):
                     print(f"     | {_safe(line)}")
+            return 0
+
+        if args.command == "search-index":
+            # Never through `Urdyn.open()`: a Brain refused
+            # only because its FTS5 index is damaged must stay diagnosable
+            # and recoverable. `urdyn.maintenance` takes the lifecycle lock
+            # and makes every other check itself.
+            from . import maintenance
+
+            root = _locate_brain_root(Path.cwd())
+            if args.search_index_command == "status":
+                state = maintenance.inspect_search_index(root)
+            elif args.search_index_command == "rebuild":
+                recovery = maintenance.recover_search_index(root)
+                state = recovery.state
+                print("Search index rebuilt from canonical data.")
+                if recovery.backup_path is not None:
+                    print(f"Damaged index recovered; safety copy: {_safe(str(recovery.backup_path))}")
+            else:
+                parser.error(f"unknown search-index command {args.search_index_command!r}")
+                return 2
+            print(f"Search index: {_safe(state.describe())}")
+            for entity_type, expected, indexed in state.entities:
+                shown = "not read" if indexed is None else indexed
+                print(f"  {entity_type}: {shown} indexed / {expected} expected")
             return 0
 
         if args.command == "semantic":

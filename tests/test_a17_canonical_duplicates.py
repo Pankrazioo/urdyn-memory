@@ -609,7 +609,9 @@ class TestSemanticFalseAmbiguityRegression:
         result = cx.preflight("a completely different phrasing that happens to be about alpha")
 
         assert len(cx.state()) == 1
-        assert len(result.root_causes) == 1
+        assert result.root_causes == ()
+        assert len(result.root_cause_retrieval.decisions) == 1
+        assert result.root_cause_retrieval.decisions[0].decision == "candidate"
 
     def test_the_abstention_this_reproduces_is_real(self, tmp_path, fake_semantic):  # noqa: F811
         """Guards the test above against becoming vacuous: TWO genuinely

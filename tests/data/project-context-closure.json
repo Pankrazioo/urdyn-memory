@@ -1,0 +1,36 @@
+{
+  "Optics": {
+    "records": [
+      {"key":"bearing", "role":"rationale", "text":"Bench run 17 left a metallic ring in the dark frame."},
+      {"key":"mount", "role":"decision", "text":"For daytime alignment of the imaging telescope, use the three-point kinematic mirror mount.", "links":[["motivated_by","bearing"]]},
+      {"key":"display", "role":"task", "text":"The kiosk shows a tabletop model of the imaging telescope and a printed mirror mount."},
+      {"key":"default", "role":"constraint", "text":"The aperture shutter stays closed during inspection; never open it with the fan stopped."},
+      {"key":"exception", "role":"constraint", "text":"The aperture shutter may be opened solely for dry-run inspection when the service interlock is fitted.", "conditions":["service-interlock"]},
+      {"key":"cadence", "role":"decision", "text":"Dark-frame acquisition cadence is every fifteen exposures."},
+      {"key":"archive", "role":"task", "text":"Archive the observer log under the nightly image set."}
+    ],
+    "queries":[
+      {"id":"O1","task":"Which imaging telescope mirror mount should daylight alignment use, and what is the dark-frame acquisition cadence?", "expected":["mount","cadence"]},
+      {"id":"O2","task":"What did we choose for daytime alignment of the imaging telescope, and why?", "expected":["mount","bearing"]},
+      {"id":"O3","task":"Can the aperture shutter be opened during inspection?", "expected":["default","exception"]},
+      {"id":"O4","task":"Che cosa abbiamo scelto per l’allineamento diurno del telescopio fotografico?", "expected":["mount"]},
+      {"id":"O5","task":"What is the procurement approval number for the replacement dome?", "expected":[]}
+    ]
+  },
+  "Relay": {
+    "records":[
+      {"key":"timeout","role":"decision","text":"The failover acknowledgement deadline is thirty seconds."},
+      {"key":"timeout","version":"current","role":"decision","text":"The failover acknowledgement deadline is now eight seconds. Do not retry an acknowledgement after that window.","event_time":"2025-02-11T09:00:00+00:00"},
+      {"key":"radio","role":"constraint","text":"The fallback paging channel is the wired dispatcher line, never the demo radio."},
+      {"key":"demo","role":"task","text":"The training simulator shows an acknowledgement countdown and a demo radio."},
+      {"key":"trial","role":"result","text":"The Saturday rehearsal briefly doubled alerts when the standby transmitter started."},
+      {"key":"badge","role":"task","text":"The visitor badge must be returned to the front desk."}
+    ],
+    "queries":[
+      {"id":"R1","task":"What is the failover acknowledgement deadline and what is the fallback paging channel?", "expected":["timeout/current","radio"]},
+      {"id":"R2","task":"Quanto tempo abbiamo per confermare il passaggio al sistema di riserva?", "expected":["timeout/current"]},
+      {"id":"R3","task":"How did the weekend practice run behave when the backup equipment woke up?", "expected":["trial"]},
+      {"id":"R4","task":"What is the imaging telescope mirror mount?", "expected":[]}
+    ]
+  }
+}

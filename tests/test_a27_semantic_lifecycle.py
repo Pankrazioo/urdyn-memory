@@ -48,6 +48,7 @@ from urdyn._semantic_store import (
     DETAIL_MODEL_MISMATCH,
     DETAIL_MODEL_UNCACHED,
     DETAIL_NOT_SET_UP,
+    DETAIL_QUERY_FAILED,
     DETAIL_REFRESH_FAILED,
     SEMANTIC_DISABLED,
     SEMANTIC_READY,
@@ -493,11 +494,20 @@ def test_partial_refresh_progress_is_kept_and_still_reads_as_stale(tmp_path, fak
 
     result = cx.preflight(A26_TASK)
 
-    assert result.retrieval.status == SEMANTIC_STALE
+    # This fake fails EVERY later embed, the query's included, so no
+    # semantic read of this call succeeded. Previously the call still said
+    # "stale" (semantic channel used on partial coverage) -- a hidden failure
+    # the per-call outcome forbids; it now says so. The publication-boundary property this test
+    # is about is the INDEX classification, which `semantic_state()` reports
+    # and which must still be stale. (The same scenario with a working query
+    # embed keeps the per-call "stale": test_semantic_backend_contract.py.)
+    assert result.retrieval.status == SEMANTIC_UNAVAILABLE
+    assert result.retrieval.detail == DETAIL_QUERY_FAILED
+    assert cx.semantic_state().status == SEMANTIC_STALE
     with SemanticIndexStore.create_or_open(cx._semantic_db_path) as store:
         assert len(store.indexed_ids(ENTITY_ATTEMPT)) == 1  # progress was kept
         assert store.indexed_ids(ENTITY_MEMORY) == set()
-    monkeypatch.undo()
+    monkeypatch.setattr(semantic, "embed", real_embed)
     assert cx.preflight(A26_TASK).retrieval.status == SEMANTIC_READY  # and completes on retry
 
 
@@ -649,7 +659,7 @@ def test_a_canonical_write_during_refresh_leaves_a_recomputable_answer(tmp_path,
     monkeypatch.setattr(semantic, "embed", _embed_then_write)
 
     cx.preflight(A26_TASK)
-    monkeypatch.undo()
+    monkeypatch.setattr(semantic, "embed", real_embed)
 
     # recomputed from scratch, against canonical state as it now is
     state = cx.semantic_state()
@@ -676,15 +686,7 @@ def test_explicit_setup_over_a_stale_index_rebuilds_it_completely(tmp_path, fake
 
 
 def test_a26_journey_recovers_experience_with_no_manual_rebuild(tmp_path, fake_semantic):
-    """THE regression this whole subtask exists for.
-
-    Session 1 enables semantic retrieval once and records experience.
-    Session 2 knows nothing, runs exactly one command -- `preflight` --
-    and must be told what Session 1 learned. On the A27 baseline the
-    index still described the empty workspace of step 2, every semantic
-    pool abstained, and this task (which shares no significant token with
-    anything stored) returned nothing at all.
-    """
+    """Automatic refresh preserves exact canonical Lesson, supporting Evidence and semantic score as candidate; pending/Attempt and ready/refreshed invariants remain."""
     # --- Session 1 -------------------------------------------------
     cx = Urdyn.init(tmp_path, "dev")
     cx.semantic_setup()  # one-time, explicit opt-in
@@ -699,15 +701,21 @@ def test_a26_journey_recovers_experience_with_no_manual_rebuild(tmp_path, fake_s
     assert result.retrieval.refreshed == 4
     assert result.retrieval.retrieval_mode() == "semantic + lexical (refreshed 4)"
 
-    assert [m.content for m in result.verified_lessons] == [
-        "alpha retries must be idempotent before any retry loop is introduced"
-    ]
+    # Refresh must recover the exact canonical Lesson as a proposal.
+    lesson = next(m for m in session2.state() if m.kind == "lesson")
+    decision = next(d for d in result.lesson_retrieval.decisions if d.memory == lesson)
+    assert decision.decision == "candidate"
+    assert decision.semantic_score is not None
+    assert lesson.memory_id not in {m.memory_id for m in result.verified_lessons}
+    assert session2.get_evidence(lesson.evidence_ids[0]).content == "pytest -q: 14 passed, 0 failed"
     assert [m.content for m in result.pending] == ["alpha dead-letter handling is still unfinished"]
     assert [a.task for a in result.known_failures] == ["alpha ingestion keeps dropping records"]
-    assert [m.content for m in result.root_causes] == [
-        "alpha writes were not idempotent, so the retry duplicated them"
-    ]
-    assert [e.content for e in result.recommended_validation] == ["pytest -q: 14 passed, 0 failed"]
+    assert result.root_causes == ()
+    assert any(d.memory.content == "alpha writes were not idempotent, so the retry duplicated them"
+               and d.decision == "candidate" for d in result.root_cause_retrieval.decisions)
+    # Candidate-only Lesson provenance must not become recommended validation.
+    assert lesson.supporting_evidence_ids == lesson.evidence_ids
+    assert lesson.evidence_ids[0] not in {e.evidence_id for e in result.recommended_validation}
 
     # the derived repair changed nothing canonical
     assert session2.semantic_state().status == SEMANTIC_READY
@@ -739,7 +747,9 @@ def test_cli_a26_journey_reports_semantic_and_lexical(tmp_path, monkeypatch, cap
 
     out = capsys.readouterr().out
     assert out.splitlines()[0] == "Retrieval: semantic + lexical (refreshed 4)"
-    assert "VERIFIED LESSONS" in out
+    assert "LESSON CANDIDATES" in out
+    assert "alpha retries must be idempotent before any retry loop is introduced" in out
+    assert "VERIFIED LESSONS" not in out
     assert main(["status"]) == 0
     assert "Semantic: ready" in capsys.readouterr().out
 
@@ -755,7 +765,9 @@ def test_an_empty_result_still_reports_how_it_was_produced(tmp_path, monkeypatch
 
     assert capsys.readouterr().out.splitlines() == [
         "Retrieval: semantic + lexical",
-        "No relevant experience found.",
+        "ROOT CAUSE ADMISSION ABSTAINED: no direct match",
+        "LESSON ADMISSION ABSTAINED: no direct match",
+        "No admitted experience found.",
     ]
 
 
@@ -767,7 +779,9 @@ def test_an_empty_result_on_a_never_enabled_workspace_says_lexical_only(tmp_path
 
     assert capsys.readouterr().out.splitlines() == [
         "Retrieval: lexical only -- semantic retrieval is not set up (run: urdyn semantic setup)",
-        "No relevant experience found.",
+        "ROOT CAUSE SEARCH INCOMPLETE: semantic_unavailable",
+        "LESSON SEARCH INCOMPLETE: semantic_unavailable",
+        "No admitted experience found.",
     ]
 
 

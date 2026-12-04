@@ -338,7 +338,7 @@ def test_ordering_is_by_lexical_overlap_with_path_only_as_a_final_tiebreak(tmp_p
     assert scores == sorted(scores, reverse=True), f"candidates are not relevance-ordered: {scores}"
     assert trace[0].source_path == "docs/research/widget-throughput-findings.md"
     # Ties fall back to path/chunk_index, so the order stays total and stable.
-    keys = [(-r.lexical_shared_tokens, -r.semantic_score, r.source_path, r.chunk_index) for r in trace]
+    keys = [(-r.lexical_shared_tokens, -(r.semantic_score if "semantic" in r.channels and r.semantic_score is not None else 0.0), r.source_path, r.chunk_index) for r in trace]
     assert keys == sorted(keys)
 
 

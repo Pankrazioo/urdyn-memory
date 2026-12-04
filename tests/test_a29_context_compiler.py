@@ -681,7 +681,7 @@ def test_golden_render_item_without_authority_attempt_form():
         authority=None,
     )
     assert _render_item(item) == (
-        "- [11111111111111111111111111111111] "
+        "- [11111111111111111111111111111111] (attempt outcome: unreported) "
         "Retry failed background jobs without blocking the queue -- Tried retrying synchronously"
     )
 
@@ -697,7 +697,8 @@ def test_golden_render_item_with_provenance_citation():
     assert _render_item(item) == (
         "- [22222222222222222222222222222222] (user_asserted) "
         "Background jobs failed to retry because the queue handling code swallowed the exception\n"
-        "  from attempt [33333333333333333333333333333333], [44444444444444444444444444444444]"
+        "  from attempt [33333333333333333333333333333333] (outcome: unreported), "
+        "[44444444444444444444444444444444] (outcome: unreported)"
     )
 
 
@@ -734,7 +735,7 @@ def test_golden_render_item_with_provenance_and_conflict_combined():
     assert _render_item(item) == (
         "- [77777777777777777777777777777777] (inferred) "
         "Background jobs failed to retry because the queue handling code swallowed the exception\n"
-        "  from attempt [88888888888888888888888888888888]\n"
+        "  from attempt [88888888888888888888888888888888] (outcome: unreported)\n"
         "  CONFLICTS WITH [99999999999999999999999999999999]"
     )
 
@@ -809,7 +810,14 @@ def test_semantic_paraphrase_is_admitted_into_context(tmp_path):
         result = cx.context(paraphrase, budget=100000)
 
         selected_ids = {item.entity_id for section in result.sections for item in section.items}
-        assert lesson.memory_id in selected_ids
+        # Semantic discovery remains inspectable, never automatically LLM authority.
+        decision = next(d for d in cx.preflight(paraphrase).lesson_retrieval.decisions
+                        if d.memory.memory_id == lesson.memory_id)
+        assert decision.memory == lesson
+        assert decision.decision == "candidate"
+        assert decision.semantic_score is not None
+        assert lesson.memory_id not in selected_ids
+        assert cx.get_evidence(evidence.evidence_id) == evidence
 
 
 @real_model

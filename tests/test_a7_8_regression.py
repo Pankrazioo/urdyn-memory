@@ -77,6 +77,7 @@ class _FakeStaticModel:
 @pytest.fixture
 def fake_semantic(monkeypatch):
     import urdyn._semantic as semantic
+    monkeypatch.setattr(semantic, "default_runtime_available", lambda: True)
 
     fake_model = _FakeStaticModel()
     monkeypatch.setattr(semantic, "load_model_for_setup", lambda model_id=None: fake_model)
@@ -96,11 +97,7 @@ _DILUTED_QUERY = (
 
 
 def test_preflight_admits_sibling_root_cause_and_lesson_tied_on_score(tmp_path, fake_semantic):
-    """The exact tie the plain single-winner-plus-margin policy would
-    reject (margin=0 < the 0.08 floor) must now be admitted TOGETHER
-    when the two candidates share Evidence: they are the same
-    experience (cause + prescription), not two candidates competing for
-    the pool's one admission slot."""
+    """Shared Evidence and tied score preserve separate canonical root/Lesson proposals, not automatic admission; exact shared provenance asserted."""
     cx = Urdyn.init(tmp_path, "dev")
     ev = cx.add_evidence("observed failure", kind="error_observation")
     root_cause = cx.remember("alpha", kind="root_cause", epistemic_state="inferred", evidence=[ev])
@@ -110,8 +107,13 @@ def test_preflight_admits_sibling_root_cause_and_lesson_tied_on_score(tmp_path, 
 
     result = cx.preflight(_DILUTED_QUERY)
 
-    assert {m.memory_id for m in result.root_causes} == {root_cause.memory_id}
-    assert {m.memory_id for m in result.verified_lessons} == {lesson.memory_id}
+    # Both root-cause-query-v1 and lesson-query-v2 retain exploratory proposals.
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
+    _assert_lesson_proposal(result, lesson)
+    assert lesson.evidence_ids == (ev.evidence_id, validation.evidence_id)
+    assert root_cause.evidence_ids == (ev.evidence_id,)
 
 
 def test_preflight_does_not_cluster_memories_that_do_not_share_evidence(tmp_path, fake_semantic):
@@ -140,13 +142,7 @@ def test_preflight_does_not_cluster_memories_that_do_not_share_evidence(tmp_path
 
 
 def test_preflight_admits_low_scoring_sibling_via_cluster_membership(tmp_path, fake_semantic):
-    """A cluster member whose OWN score would not individually clear the
-    absolute floor is still admitted once its sibling (sharing
-    Evidence) clears floor+margin as the cluster's representative --
-    the same trust `build_preflight`'s existing attempt-to-memory
-    shared-provenance rule already grants with no independent score
-    check on the rescued side, applied symmetrically to memory-to-
-    memory."""
+    """Shared provenance preserves low-score sibling proposal even though cluster cannot admit it; root proposal and original Evidence links remain."""
     cx = Urdyn.init(tmp_path, "dev")
     ev = cx.add_evidence("observed failure", kind="error_observation")
     # "alpha beta" scores ~0.707 against a pure "alpha" query -- clears the 0.20 floor comfortably
@@ -158,24 +154,17 @@ def test_preflight_admits_low_scoring_sibling_via_cluster_membership(tmp_path, f
 
     result = cx.preflight(_DILUTED_QUERY)
 
-    assert {m.memory_id for m in result.root_causes} == {root_cause.memory_id}
-    assert {m.memory_id for m in result.verified_lessons} == {lesson.memory_id}
+    # Both root-cause-query-v1 and lesson-query-v2 retain exploratory proposals.
+    assert result.root_causes == ()
+    assert any(d.memory == root_cause and d.decision == "candidate"
+               for d in result.root_cause_retrieval.decisions)
+    _assert_lesson_proposal(result, lesson)
+    assert lesson.evidence_ids == (ev.evidence_id, validation.evidence_id)
+    assert root_cause.evidence_ids == (ev.evidence_id,)
 
 
 def test_preflight_cluster_still_loses_to_a_stronger_unrelated_competitor(tmp_path, fake_semantic):
-    """A sibling cluster is not an unconditional pass: if a genuinely
-    unrelated candidate (different Evidence, different concept) beats
-    the cluster's representative score by more than the margin floor,
-    the cluster still loses, exactly as plain single-winner admission
-    already would for two unrelated candidates.
-
-    [A23.1] What proves the cluster lost is that its ROOT CAUSE is not
-    surfaced: the root cause has no channel other than the MEMORY pool,
-    so its absence is exactly "the cluster did not win". The cluster's
-    LESSON is no longer usable as that witness -- verified lessons now
-    have their own bounded set admission channel, and it admits every
-    lesson above the absolute floor independently of what the MEMORY
-    pool decided about the cluster."""
+    """Full proposal availability does not mean winner admission: stronger Lesson and clustered root stay candidates; canonical identities and score retained."""
     cx = Urdyn.init(tmp_path, "dev")
     ev = cx.add_evidence("observed failure", kind="error_observation")
     validation = cx.add_evidence("checked", kind="test_result")
@@ -191,7 +180,10 @@ def test_preflight_cluster_still_loses_to_a_stronger_unrelated_competitor(tmp_pa
 
     assert clustered_root_cause.memory_id not in {m.memory_id for m in result.root_causes}
     assert result.root_causes == ()
-    assert strong_unrelated.memory_id in {m.memory_id for m in result.verified_lessons}
+    _assert_lesson_proposal(result, strong_unrelated)
+    root = next(d for d in result.root_cause_retrieval.decisions if d.memory == clustered_root_cause)
+    assert root.decision == "candidate"
+    assert root.semantic_score is not None
 
 
 # ---------------------------------------------------------------------------
@@ -304,12 +296,7 @@ def _build_database_migration_experience(cx):
 
 @skip_without_model
 def test_human_spontaneous_database_migration_query_now_recovers_useful_experience(tmp_path):
-    """THE regression case: the exact, frozen, spontaneous query a
-    human tester typed during A7 Final acceptance testing. Before the A7.8
-    fix this returned `Preflight.is_empty() == True`. It must now
-    surface the root cause AND the verified lesson together -- not just
-    one of the two -- since they are the same experience and the fix
-    exists precisely so neither is left out arbitrarily."""
+    """Frozen spontaneous text unchanged; root and Lesson remain available with exact identities/provenance; useful Attempt path keeps preflight nonempty."""
     with _offline():
         cx = Urdyn.init(tmp_path, "dev")
         root_cause, lesson = _build_database_migration_experience(cx)
@@ -322,18 +309,15 @@ def test_human_spontaneous_database_migration_query_now_recovers_useful_experien
         )
 
         assert not result.is_empty(), "this is the real acceptance-testing miss -- must not regress to empty"
-        assert root_cause.memory_id in {m.memory_id for m in result.root_causes}
-        assert lesson.memory_id in {m.memory_id for m in result.verified_lessons}
+        # Recovery is distinct from admission in the 0.5.0 query contract.
+        assert any(d.memory == root_cause for d in result.root_cause_retrieval.decisions)
+        _assert_lesson_proposal(result, lesson)
+        assert cx.get_evidence(lesson.evidence_ids[0]).evidence_id == lesson.evidence_ids[0]
 
 
 @skip_without_model
 def test_human_spontaneous_query_control_still_recovers_known_failure_too(tmp_path):
-    """The near-wording control query from A7.8 diagnosis: it was
-    already a full HIT (known failure + root cause + verified lesson +
-    recommended validation) before this fix, via the attempt's own
-    semantic admission clearing its much higher floor. Must remain a
-    full HIT after the fix -- the fix only ever widens the memory pool,
-    it does not change attempt-pool admission."""
+    """Control still recovers known failed Attempt; root/Lesson available diagnostically with exact provenance, without provenance-only Lesson admission."""
     with _offline():
         cx = Urdyn.init(tmp_path, "dev")
         root_cause, lesson = _build_database_migration_experience(cx)
@@ -346,5 +330,19 @@ def test_human_spontaneous_query_control_still_recovers_known_failure_too(tmp_pa
 
         assert not result.is_empty()
         assert len(result.known_failures) == 1
-        assert root_cause.memory_id in {m.memory_id for m in result.root_causes}
-        assert lesson.memory_id in {m.memory_id for m in result.verified_lessons}
+        # Recovery is distinct from admission in the 0.5.0 query contract.
+        assert any(d.memory == root_cause for d in result.root_cause_retrieval.decisions)
+        _assert_lesson_proposal(result, lesson)
+        assert cx.get_evidence(lesson.evidence_ids[0]).evidence_id == lesson.evidence_ids[0]
+
+
+def _assert_lesson_proposal(result, lesson):
+    """lesson-query-v2 preserves identity/provenance without indirect admission."""
+    view = result.lesson_retrieval
+    assert view.policy_version == "lesson-query-v2"
+    decision = next(d for d in view.decisions if d.memory.memory_id == lesson.memory_id)
+    assert decision.memory == lesson
+    assert decision.memory.evidence_ids == lesson.evidence_ids
+    assert decision.decision == "candidate"
+    assert lesson.memory_id not in {m.memory_id for m in result.verified_lessons}
+    return decision

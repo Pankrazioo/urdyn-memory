@@ -116,6 +116,7 @@ def scored_semantic(monkeypatch):
     """Install a `_ScoredModel` built from a caller-supplied cosine map,
     so each test states the exact score geometry it is about."""
     import urdyn._semantic as semantic
+    monkeypatch.setattr(semantic, "default_runtime_available", lambda: True)
 
     def install(cosines: dict[str, float]):
         model = _ScoredModel(cosines)
@@ -468,11 +469,7 @@ def test_the_decision_pool_keeps_the_single_winner_policy(tmp_path, scored_seman
 
 
 def test_lesson_and_pending_admission_are_untouched(tmp_path, scored_semantic):
-    """The Lesson floor calibrated in A23.2 and A22.1's disjoint pending
-    pool keep their own behaviour: a lesson at 0.32 is admitted (its floor
-    is 0.30) while an invariant at the same score is not (its floor is
-    0.35). Two categories, two calibrations, neither reading the other's
-    constant."""
+    """Former Lesson floor is now proposal generation. Exact 0.32 observation remains; pending admission and stricter invariant floor remain; candidate Lesson is not composed."""
     lesson_text = "Retried writes must carry a stable idempotency key."
     pending_text = "The dead-letter table still has no retention policy."
     invariant_text = "Scheduled times are stored and compared as UTC instants."
@@ -489,7 +486,11 @@ def test_lesson_and_pending_admission_are_untouched(tmp_path, scored_semantic):
     compiled = cx.context(TASK, budget=_BIG_BUDGET)
 
     assert LESSON_SEMANTIC_FLOOR <= 0.32 < _FLOOR, "premise: the two floors disagree about this score"
-    assert lesson.memory_id in {m.memory_id for m in result.verified_lessons}
+    decision = next(d for d in result.lesson_retrieval.decisions if d.memory == lesson)
+    assert decision.decision == "candidate"  # v2: former floor yields proposals only
+    assert decision.semantic_score == pytest.approx(0.32)
+    assert lesson.memory_id not in {m.memory_id for m in result.verified_lessons}
+    assert lesson.memory_id not in {i.entity_id for sec in compiled.sections for i in sec.items}
     assert pending.memory_id in {m.memory_id for m in result.pending}
     assert invariant.memory_id not in _constraint_ids(compiled)
 

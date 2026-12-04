@@ -1,0 +1,14 @@
+[
+ {"id":"linked-purpose","purpose":"rotate service credentials","admitted":true},
+ {"id":"wrong-lesson","purpose":"rotate service credentials","other_lesson":true,"admitted":false},
+ {"id":"superseded","purpose":"rotate service credentials","superseded":true,"admitted":false},
+ {"id":"unverified","purpose":"rotate service credentials","unverified":true,"admitted":false},
+ {"id":"unrelated-purpose","purpose":"polish cabinet handles","admitted":false},
+ {"id":"steps-only","purpose":"polish cabinet handles","steps":["rotate service credentials"],"admitted":false},
+ {"id":"name-only","purpose":"polish cabinet handles","name":"rotate service credentials","admitted":false},
+ {"id":"split-purposes","purpose":"rotate","second_purpose":"service","admitted":false},
+ {"id":"unknown-condition","purpose":"rotate service credentials","conditions":["service status is unknown"],"admitted":true},
+ {"id":"unsatisfied-condition","purpose":"rotate service credentials","conditions":["service must be offline; currently online"],"admitted":true},
+ {"id":"explanatory-topic","query":"why rotate service credentials","purpose":"rotate service credentials","admitted":true},
+ {"id":"negative-topic-not-execution","query":"do not rotate service credentials","purpose":"rotate service credentials","admitted":true}
+]

@@ -428,6 +428,8 @@ def test_benign_content_renders_exactly_as_before(tmp_path, monkeypatch, capsys)
     # below it.
     assert captured.out.splitlines() == [
         "Retrieval: lexical only -- semantic retrieval is not set up (run: urdyn semantic setup)",
+        "ROOT CAUSE SEARCH INCOMPLETE: semantic_unavailable",
+        "LESSON SEARCH INCOMPLETE: semantic_unavailable",
         "VERIFIED LESSONS",
         f"- [{memories[0].memory_id}] {content}",
     ]

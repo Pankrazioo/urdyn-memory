@@ -54,7 +54,13 @@ def _init_dev(tmp_path, **files) -> Urdyn:
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-    return Urdyn.init(tmp_path, "dev")
+    # storage contract: `init` creates a Brain only in an empty or absent
+    # directory and refuses a populated one (a project whose Brain was lost
+    # looks the same); creating a Brain in an existing project is the
+    # explicit `create`. With files this helper populates the project first,
+    # so it uses `create`; without files the directory is empty and the
+    # `init` path is exercised unchanged.
+    return (Urdyn.create if files else Urdyn.init)(tmp_path, "dev")
 
 
 def _running_pid(cx: Urdyn) -> int | None:
@@ -175,6 +181,13 @@ def test_write_during_observation_is_not_silently_lost(tmp_path, monkeypatch):
     timing, for no benefit: the bug is a single-process logic error in
     `_run_loop`, not a cross-process one.
     """
+    # This test proves causality/retry, not the production scheduler's I/O budget.
+    # Keep the real run loop, seed, SQLite and stop event; control only its pause.
+    scheduled = []
+    def causal_scheduler(age, scan_seconds):
+        scheduled.append((age, scan_seconds))
+        return 0.01
+    monkeypatch.setattr(_watcher, "_target_interval", causal_scheduler)
     cx = _init_dev(tmp_path, **{"README.md": "A\n"})
     monkeypatch.setattr(_watcher, "SETTLE_SECONDS", 0.0)
     target = tmp_path / "README.md"
@@ -208,6 +221,7 @@ def test_write_during_observation_is_not_silently_lost(tmp_path, monkeypatch):
         lock.clear_metadata()
         lock.release()
 
+    assert scheduled, "the controlled scheduler must actually drive the run loop"
     source = [s for s in cx.sources() if s.path == "README.md"][0]
     contents = [cx.get_evidence(o.evidence_id).content for o in source.observations]
     assert contents == ["intermediate\n", "B\n"]
@@ -429,6 +443,13 @@ def test_multiple_consecutive_transient_failures_then_success(tmp_path, monkeypa
     recorded, until the underlying condition clears -- then exactly one
     observation is recorded.
     """
+    # This test proves causality/retry, not the production scheduler's I/O budget.
+    # Keep the real run loop, seed, SQLite and stop event; control only its pause.
+    scheduled = []
+    def causal_scheduler(age, scan_seconds):
+        scheduled.append((age, scan_seconds))
+        return 0.01
+    monkeypatch.setattr(_watcher, "_target_interval", causal_scheduler)
     cx = _init_dev(tmp_path, **{"README.md": "A\n"})
     monkeypatch.setattr(_watcher, "SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(_watcher, "_MIN_INTERVAL", 0.05)
@@ -468,7 +489,10 @@ def test_multiple_consecutive_transient_failures_then_success(tmp_path, monkeypa
         lock.clear_metadata()
         lock.release()
 
+    assert len(attempts) == fail_count + 1
+    assert calls_before_success.is_set()
     assert _observation_count(cx, "README.md") == 1
+    assert scheduled, "the controlled scheduler must actually drive the run loop"
     source = [s for s in cx.sources() if s.path == "README.md"][0]
     evidence = cx.get_evidence(source.latest_observation.evidence_id)
     assert evidence.content == "B\n"

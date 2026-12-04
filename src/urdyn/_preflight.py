@@ -1,7 +1,11 @@
 """Preflight: selecting prior experience relevant to an upcoming task.
 
+Other pools retain their existing policy. Since 0.5.0 root causes have
+separate query-relative admission metadata (see `RootCauseRetrieval`);
+semantic scores in that view describe proposals, not authority. The older
+channel description below applies to the other pools, not root admission.
+
 Deterministic, not a search engine and not the Context Compiler: no
-score is ever returned to a caller, no semantic similarity, no
 summarization, no token budgeting. Two independent, deterministic
 retrieval channels feed the same admission decision (see
 `_retrieval.py` for why): the structured lexical majority rule
@@ -66,6 +70,10 @@ from ._relevance import tokens as _tokens
 from ._retrieval import fts_admitted_ids as _fts_admitted_ids
 from ._semantic_store import SemanticState
 from ._source import Source
+from ._skill import Skill
+from ._chunk import chunk_semantic_id
+from ._root_cause_retrieval import RootCauseRetrieval, root_cause_retrieval
+from ._lesson_retrieval import LessonRetrieval, lesson_retrieval
 
 _VALIDATION_EVIDENCE_KINDS = RECOMMENDED_VALIDATION_EVIDENCE_KINDS
 
@@ -189,17 +197,19 @@ class ProjectEvidenceCandidate:
     `lexical_shared_tokens` is the (intent-weighted, A54 --
     `_chunk._weighted_overlap`) score `score_evidence_chunks` already
     computes to order chunks WITHIN a document; `semantic_score` is the
-    cosine the semantic channel already computed for the parent document
-    if that channel fired (0.0 otherwise, including whenever the optional
-    semantic extra is not installed). Neither is a new measurement.
+    cosine the semantic channel already computed for this exact chunk
+    when available, otherwise None. An observed 0.0 remains distinct.
+    Only semantic-admitted Sources use this value in the existing order key.
     """
 
     evidence: Evidence
     source_path: str
     chunk: EvidenceChunk
     lexical_shared_tokens: int
-    semantic_score: float
+    semantic_score: float | None
     admission: EvidenceAdmission
+    source_id: str | None = None
+    semantic_match: bool = False
 
 
 def ordered_project_evidence(
@@ -210,51 +220,15 @@ def ordered_project_evidence(
     semantic_admitted_ids: frozenset[str],
     semantic_scores: Mapping[str, float] | None = None,
     max_chars: int = DEFAULT_CHUNK_MAX_CHARS,
+    _admissions: list | None = None,
 ) -> tuple[ProjectEvidenceCandidate, ...]:
-    """Every admitted PROJECT EVIDENCE chunk across every seeded Source,
-    ordered by RELEVANCE rather than by filename.
+    """Compose current admitted Source chunks using existing ranking signals.
 
-    WHY THIS EXISTS. Admission is boolean: a document either clears one
-    of the three channels or it does not, and nothing about how strongly
-    it cleared them survived that gate. Chunks were then ranked inside
-    each document but the documents themselves arrived in the order
-    `MemoryStore.list_current_source_evidence` returns them, which is
-    alphabetical by workspace-relative path. `compile_context` admits by
-    a strict PREFIX scan that stops at the first candidate that does not
-    fit (A29.1, and it must stay that way -- it is what makes a smaller
-    budget's selection a prefix of a larger one's). Alphabetical order
-    plus a prefix-stop scan means the alphabetically-first admitted
-    document gets first claim on the entire budget, and a later document
-    that answers the task far better can contribute nothing at all. The
-    filename is not a relevance signal; using it as the tie-break for
-    everything made it one by accident.
-
-    WHAT THE ORDER IS. `(-lexical_shared_tokens, -semantic_score,
-    source_path, chunk_index)`:
-
-      - `lexical_shared_tokens` first, because it is the ONE signal
-        available in every configuration. Lexical-only retrieval (no
-        semantic extra installed) must order correctly on its own;
-        semantic stays an enhancement, never a correctness requirement.
-      - `semantic_score` second, and only as a tiebreaker among chunks
-        with an identical lexical count -- it is 0.0 for every candidate
-        when the extra is absent, so it can never reorder a
-        lexical-only workspace.
-      - `source_path` then `chunk_index` last, purely to make ties total
-        and the result deterministic. Path is still here; it is just no
-        longer the FIRST thing consulted.
-
-    WHAT THIS IS NOT. No new score is computed, no threshold is
-    introduced or moved, no candidate is admitted or rejected that
-    `evidence_is_relevant` did not already decide on, and no per-source
-    cap, diversity penalty, or rank-fusion formula is applied: a source
-    with the five best-scoring chunks still contributes all five. This
-    is a permutation of an unchanged candidate SET.
-
-    Within one document the order is unchanged from
-    `rank_evidence_chunks`: that function sorts by `(-score,
-    chunk_index)`, and this key agrees with it on any two chunks sharing
-    an `evidence`/`source_path`.
+    Source admission and the ordering key are unchanged: lexical overlap,
+    observed chunk cosine, path, chunk index. Per-Source maxima grant Source
+    admission only; they are never copied to its individual chunks. Observed
+    semantic chunks survive the lexical leading-chunk fallback so their exact
+    identity and score can reach sufficiency, budget selection and diagnostics.
     """
     scores = semantic_scores or {}
     candidates: list[ProjectEvidenceCandidate] = []
@@ -265,10 +239,26 @@ def ordered_project_evidence(
             fts_admitted_ids=fts_admitted_ids,
             semantic_admitted_ids=semantic_admitted_ids,
         )
+        if _admissions is not None:
+            _admissions.append((source, evidence, admission))
         if not admission.admitted:
             continue
-        semantic_score = float(scores.get(evidence.evidence_id, 0.0)) if admission.semantic else 0.0
-        for shared, chunk in score_evidence_chunks(query_tokens, chunk_evidence(evidence, max_chars=max_chars)):
+        chunks = chunk_evidence(evidence, max_chars=max_chars)
+        observed = {chunk_semantic_id(evidence.evidence_id, c.chunk_index):
+                    float(scores[chunk_semantic_id(evidence.evidence_id, c.chunk_index)])
+                    for c in chunks if chunk_semantic_id(evidence.evidence_id, c.chunk_index) in scores}
+        best = max(observed.values(), default=None)
+        scored = list(score_evidence_chunks(query_tokens, chunks))
+        included = {c.chunk_index for _, c in scored}
+        # Lexical zero-overlap fallback must not erase observed semantic
+        # passages. Retain their existing scores; use the unchanged key.
+        if admission.semantic:
+            scored.extend(score_evidence_chunks(query_tokens, (c,))[0]
+                          for c in chunks if c.chunk_index not in included
+                          and chunk_semantic_id(evidence.evidence_id, c.chunk_index) in observed)
+        for shared, chunk in scored:
+            cid = chunk_semantic_id(evidence.evidence_id, chunk.chunk_index)
+            semantic_score = observed.get(cid)
             candidates.append(
                 ProjectEvidenceCandidate(
                     evidence=evidence,
@@ -277,10 +267,12 @@ def ordered_project_evidence(
                     lexical_shared_tokens=shared,
                     semantic_score=semantic_score,
                     admission=admission,
+                    source_id=source.source_id,
+                    semantic_match=admission.semantic and cid in observed and observed[cid] == best,
                 )
             )
     candidates.sort(
-        key=lambda c: (-c.lexical_shared_tokens, -c.semantic_score, c.source_path, c.chunk.chunk_index)
+        key=lambda c: (-c.lexical_shared_tokens, -(c.semantic_score if c.admission.semantic and c.semantic_score is not None else 0.0), c.source_path, c.chunk.chunk_index)
     )
     return tuple(candidates)
 
@@ -289,96 +281,14 @@ def minimum_sufficient_project_evidence(
     query_tokens: frozenset[str],
     candidates: Sequence[ProjectEvidenceCandidate],
 ) -> tuple[ProjectEvidenceCandidate, ...]:
-    """Drop candidates that add no NEW query-token coverage beyond what
-    higher-ranked candidates already admitted -- a redundancy filter, not
-    a relevance or ranking one (A54, kept independent of the A54 intent
-    weighting in `ordered_project_evidence`/`score_evidence_chunks`: this
-    function never looks at `lexical_shared_tokens`, only at which
-    QUERY tokens each candidate's own text actually contains).
+    """Preserve lexical coverage and observed semantic winning passages.
 
-    WHY THIS EXISTS. `compile_context`'s budget admission is a prefix
-    scan (A29.1): every admitted, ranked candidate is tried in order
-    until one does not fit. A generous budget therefore used to admit
-    every relevant chunk up to the byte limit, including chunks that
-    only restate a topic another, higher-ranked chunk already covered --
-    real signal did not grow with the extra budget spent on them. This
-    filter runs on the candidate list BEFORE `compile_context` ever sees
-    it, so the prefix-scan algorithm itself, and its "smaller budget's
-    selection is a prefix of a larger budget's" guarantee, are completely
-    unchanged; this only changes what is offered as a candidate in the
-    first place, uniformly regardless of budget size.
-
-    THE CRITERION. Walk `candidates` in their given (already ranked)
-    order, tracking the union of query tokens every KEPT candidate's own
-    text contains. A candidate is kept if it is the first one (a
-    non-empty result always has at least one item), or if its own text
-    contains at least one query token not already covered by that
-    running union. This is deliberately the SAME deterministic lexical
-    primitive (`_relevance.tokens`) every other retrieval channel in this
-    codebase uses -- no new embedding, no persisted index, no LLM: two
-    candidates that both restate "capability X handles load" contribute
-    the same query-token coverage, so only the higher-ranked one earns a
-    slot, but a candidate covering a genuinely different ASPECT of the
-    query (different query tokens) is always kept, which is what keeps a
-    genuinely multi-aspect query's coverage intact (A53) -- this never
-    reduces selection to "only the first source".
-
-    [A54.4] INDEPENDENT SEMANTIC EVIDENCE IS A SEPARATE "NEW" REASON, NOT
-    JUST NEW TOKENS. Real dogfooding of A54.3's Strategy B' (chunk-level
-    Source-max semantic admission) found a real, general failure class the
-    token-coverage criterion above cannot see: a short query (few
-    significant tokens) can have its ENTIRE vocabulary covered by a single,
-    shallow, incidentally-matching candidate -- a table-of-contents line
-    that merely LINKS to the real answer shares "authority"/"model" from
-    the link path itself, plus "what" from a wholly unrelated sentence two
-    bullets away in the same chunk -- while the actual canonical definition
-    document, whose prose never happens to repeat the query's own
-    interrogative wording, shares one token fewer and is then treated as
-    contributing "no new coverage" and silently dropped, DESPITE having
-    independently cleared the semantic channel by a wide margin (measured:
-    0.88 cosine against the excluded document, versus 0.0 for the TOC line
-    that survives). Token-set overlap does not distinguish "the same
-    information, restated" from "an incidental, shallow mention that
-    happens to share the query's own short vocabulary" -- exactly the
-    "semantic/topical similarity != informational redundancy" distinction:
-    a definition and a decision about the same subject can share most of a
-    short query's tokens while being two different, complementary answers,
-    and this criterion alone cannot tell them apart.
-
-    The fix is additive, not a redesign: a candidate whose SOURCE cleared
-    the semantic admission channel independently (`candidate.admission.semantic`,
-    already computed by `evidence_admission`, not a new measurement) is also
-    kept the FIRST time that Source is seen, even if its own chunk's tokens
-    are a strict subset of what is already covered -- semantic admission is
-    a channel independent of raw token overlap (a different signal entirely,
-    per `_retrieval.py`'s module docstring on why FTS/semantic exist
-    alongside the lexical majority rule in the first place), so a candidate
-    that cleared it is not proven redundant merely because its tokens
-    happen to overlap. `represented_sources` bounds this precisely: only
-    the FIRST candidate of a given, not-yet-represented Source can use this
-    reason, so a Source's SECOND and later chunks still need the original
-    token-coverage rule -- same-source flooding stays exactly as
-    controlled as it already was (A54.3's own guarantee, unaffected). And
-    because semantic admission itself is capped at
-    `EVIDENCE_ADMISSION_LIMIT` distinct Sources (A54.3), this exception can
-    add at most that many extra candidates beyond whatever the token rule
-    already keeps -- bounded by an existing cap, not a new one.
-
-    LEXICAL-ONLY UNCHANGED BY CONSTRUCTION: `candidate.admission.semantic`
-    is `False` for every candidate whenever the semantic extra is not
-    installed or not set up (see `evidence_admission`), which makes this
-    entire exception unreachable in that configuration -- a lexical-only
-    workspace's MSC behavior is byte-for-byte what it was before this
-    change, not merely "still passing its tests" but structurally unable to
-    take the new branch at all.
-
-    NOT a relevance filter: every candidate here already cleared
-    `evidence_is_relevant`'s admission gate before reaching
-    `ordered_project_evidence`, and this function can only remove
-    candidates, never add one back or change admission for any candidate
-    it keeps -- the semantic-evidence exception above still only decides
-    what SURVIVES this filter among already-admitted candidates, exactly
-    like the token-coverage rule it sits beside.
+    Keep the first candidate, new query-token coverage, the first semantic
+    Source and all tied maximum-scoring observed chunks of admitted Sources.
+    Source-level admission does not prove its other chunks redundant or
+    relevant. All remaining candidates stay in the selection trace with a
+    sufficiency omission reason. No score, threshold or ordering is invented;
+    compiler budget selection remains a prefix scan.
     """
     kept: list[ProjectEvidenceCandidate] = []
     covered: set[str] = set()
@@ -387,7 +297,7 @@ def minimum_sufficient_project_evidence(
         chunk_tokens = query_tokens & _tokens(candidate.chunk.text)
         new_tokens = chunk_tokens - covered
         new_semantic_source = candidate.admission.semantic and candidate.evidence.evidence_id not in represented_sources
-        if not kept or new_tokens or new_semantic_source:
+        if not kept or new_tokens or new_semantic_source or candidate.semantic_match:
             kept.append(candidate)
             covered |= chunk_tokens
             represented_sources.add(candidate.evidence.evidence_id)
@@ -396,13 +306,12 @@ def minimum_sufficient_project_evidence(
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ProjectEvidenceTrace:
-    """One row of internal, debug-only instrumentation about how a
+    """One derived, public selection record about how a
     PROJECT EVIDENCE candidate fared in one `context()` call.
 
-    Never part of `CompiledContext`, never rendered, never reachable
-    from the CLI: `CompiledContext`'s shape is a stable contract and
-    this is a measurement aid for calibration work, not output. See
-    `Urdyn._project_evidence_trace`.
+    Exposed through CompiledContext.project_evidence as diagnostic metadata;
+    omitted passages do not become LLM instructions. Evidence and Source IDs
+    identify the current observation; offsets are exact character intervals.
     """
 
     source_path: str
@@ -410,10 +319,16 @@ class ProjectEvidenceTrace:
     chunk_count: int
     channels: tuple[str, ...]
     lexical_shared_tokens: int
-    semantic_score: float
+    semantic_score: float | None
     position: int
     sufficient: bool
     selected: bool
+    evidence_id: str | None = None
+    source_id: str | None = None
+    chunk_id: str | None = None
+    start: int | None = None
+    end: int | None = None
+    reason: str | None = None
 
 
 def trace_project_evidence(
@@ -436,24 +351,30 @@ def trace_project_evidence(
     every candidate sufficient, for callers that never ran that filter.
     """
     sufficient = sufficient_keys if sufficient_keys is not None else None
-    return tuple(
-        ProjectEvidenceTrace(
-            source_path=candidate.source_path,
-            chunk_index=candidate.chunk.chunk_index,
-            chunk_count=candidate.chunk.chunk_count,
-            channels=candidate.admission.channels,
+    retained_texts = set()
+    rows = []
+    for position, candidate in enumerate(candidates):
+        key = (candidate.source_path, candidate.chunk.chunk_index)
+        kept = sufficient is None or key in sufficient
+        selected = key in selected_keys
+        text_key = (candidate.evidence.evidence_id, candidate.source_id,
+                    candidate.source_path, candidate.chunk.text)
+        duplicate = not kept and text_key in retained_texts
+        if kept:
+            retained_texts.add(text_key)
+        reason = ("selected" if selected else "budget" if kept else
+                  "duplicate_text" if duplicate else "query_token_coverage")
+        rows.append(ProjectEvidenceTrace(
+            source_path=candidate.source_path, chunk_index=candidate.chunk.chunk_index,
+            chunk_count=candidate.chunk.chunk_count, channels=candidate.admission.channels,
             lexical_shared_tokens=candidate.lexical_shared_tokens,
-            semantic_score=candidate.semantic_score,
-            position=position,
-            sufficient=(
-                True
-                if sufficient is None
-                else (candidate.source_path, candidate.chunk.chunk_index) in sufficient
-            ),
-            selected=(candidate.source_path, candidate.chunk.chunk_index) in selected_keys,
-        )
-        for position, candidate in enumerate(candidates)
-    )
+            semantic_score=candidate.semantic_score, position=position,
+            sufficient=kept, selected=selected,
+            evidence_id=candidate.evidence.evidence_id, source_id=candidate.source_id,
+            chunk_id=chunk_semantic_id(candidate.evidence.evidence_id,candidate.chunk.chunk_index),
+            start=candidate.chunk.start, end=candidate.chunk.end, reason=reason,
+        ))
+    return tuple(rows)
 
 
 def memory_is_relevant(
@@ -590,6 +511,16 @@ class Preflight:
     an agent about to start work. A category is empty, not absent, when
     Urdyn has nothing relevant on record for it.
 
+    Since 0.5.0 `root_causes` contains direct lexical/FTS matches only.
+    `root_cause_retrieval` separately describes admitted results and
+    exploratory candidates, channels, scores, completeness and abstention.
+    Neither decision certifies truth or changes canonical epistemic state.
+    None means the policy was not reported (including direct construction),
+    never verified admission. See `docs/root-cause-retrieval.md`.
+
+    `lesson_retrieval` applies the same direct-match policy to verified Lessons.
+    Similarity and provenance produce candidates, not query admission.
+
     `invariants` (A9.1) is the one exception to "relevant to a task": it
     is every CURRENT project-wide operational invariant (`Memory` of kind
     `invariant`), included unconditionally regardless of `task`'s own
@@ -641,10 +572,11 @@ class Preflight:
     `open_conflicts` (A14.1) is every OPEN canonical `Conflict` (see
     `Urdyn.open_conflicts()` -- both participants current) relevant to
     `task`, paired with the two Memories it names as a `PreflightConflict`
-    (see that class for why). A participant is relevant under the SAME
-    rule used for `root_causes`/`verified_lessons`/`open_invalidations`
-    (lexical, FTS, semantic, or evidence-provenance rescue), OR because
-    it is already being shown in one of those three fields -- deliberately
+    (see that class for why). A root-cause participant must be admitted
+    in `root_causes`; candidate-only relations remain diagnostic in
+    `root_cause_retrieval`. Other kinds retain their existing relevance
+    rule (lexical, FTS, semantic, or evidence-provenance rescue), OR because
+    it is already shown in `verified_lessons`/`open_invalidations` -- deliberately
     NOT `invariants`, whose always-include rule would otherwise make
     every conflict touching an invariant appear regardless of `task`. A
     conflict is included if EITHER participant is relevant -- one-sided
@@ -673,6 +605,13 @@ class Preflight:
     empty result with a healthy substrate and an empty result with no
     substrate are both empty, and that is the point of reporting it
     separately.
+
+    `search_index` () reports the derived FTS5 index this call
+    could use: `missing` (the FTS channel could not contribute any
+    candidate) or `unchecked` (present and used, not verified by this
+    call; `Urdyn.search_index_state()` verifies it). Like `retrieval`, it
+    describes HOW the answer was produced and never changes WHAT was
+    selected. `None` when built directly instead of through `Urdyn`.
     """
 
     task: str
@@ -685,6 +624,10 @@ class Preflight:
     open_conflicts: tuple[PreflightConflict, ...] = ()
     pending: tuple[Memory, ...] = ()
     retrieval: SemanticState | None = None
+    search_index: str | None = None
+    # None preserves direct construction and explicitly means policy unreported.
+    root_cause_retrieval: RootCauseRetrieval | None = None
+    lesson_retrieval: LessonRetrieval | None = None
 
     def is_empty(self) -> bool:
         return not (
@@ -716,6 +659,12 @@ def build_preflight(
     open_conflicts: list[Conflict] = (),
     conflict_participants: Mapping[str, Memory] = {},  # noqa: B006 -- never mutated, see below
     retrieval: SemanticState | None = None,
+    search_index: str | None = None,
+    root_cause_semantic_scores: tuple[tuple[str, float], ...] = (),
+    root_cause_semantic_incomplete: str | None = "semantic_not_evaluated",
+    lesson_semantic_scores: tuple[tuple[str, float], ...] = (),
+    lesson_semantic_incomplete: str | None = "semantic_not_evaluated",
+    lesson_skills: Sequence[Skill] = (),
 ) -> Preflight:
     """Pure selection logic, operating on data already fetched from
     storage. Takes no dependency on SQLite so it can be tested and
@@ -804,8 +753,18 @@ def build_preflight(
             relevant_attempt_evidence_ids=relevance.relevant_attempt_evidence_ids,
         )
 
-    root_causes = tuple(memory for memory in root_cause_memories if _memory_matches(memory))
-    verified_lessons = tuple(memory for memory in verified_lesson_memories if _memory_matches(memory))
+    # Root causes and Lessons separate direct admission from proposals.
+    # Invalidation and pending pools retain their existing rules.
+    lesson_view = lesson_retrieval(
+        skills=lesson_skills,        roots=verified_lesson_memories, query_tokens=query_tokens,
+        fts_candidates=memory_fts_candidates, fts_admitted=relevance.memory_fts_admitted,
+        semantic_proposals=memory_semantic_admitted, semantic_scores=lesson_semantic_scores,
+        semantic_incomplete=lesson_semantic_incomplete,
+        relevant_evidence=relevance.relevant_attempt_evidence_ids,
+        retrieval=retrieval, search_index=search_index,
+        conflicts=open_conflicts, participants=conflict_participants,
+    )
+    verified_lessons = tuple(d.memory for d in lesson_view.decisions if d.decision == "admitted")
     open_invalidations = tuple(memory for memory in invalidation_memories if _memory_matches(memory))
     pending = tuple(memory for memory in pending_memories if _memory_matches(memory))
 
@@ -841,6 +800,17 @@ def build_preflight(
                     "that is missing from the current participant map"
                 )
 
+    root_view = root_cause_retrieval(
+        roots=root_cause_memories, query_tokens=query_tokens,
+        fts_candidates=memory_fts_candidates, fts_admitted=relevance.memory_fts_admitted,
+        semantic_proposals=memory_semantic_admitted, semantic_scores=root_cause_semantic_scores,
+        semantic_incomplete=root_cause_semantic_incomplete,
+        relevant_evidence=relevance.relevant_attempt_evidence_ids,
+        retrieval=retrieval, search_index=search_index,
+        conflicts=open_conflicts, participants=conflict_participants,
+    )
+    root_causes = tuple(d.memory for d in root_view.decisions if d.decision == "admitted")
+
     # [A14.1] Rule A': a conflict participant is relevant if it clears
     # the same lexical/FTS/semantic/evidence-rescue gate as everything
     # else (`_memory_matches`), OR the SAME Memory object already
@@ -860,6 +830,10 @@ def build_preflight(
     def _conflict_participant_relevant(memory_id: str) -> bool:
         if memory_id in _conflict_gated_ids:
             return True
+        # Candidate-only root conflicts belong to diagnostic metadata,
+        # not the legacy admitted-experience view or its is_empty().
+        if conflict_participants[memory_id].kind in {"root_cause", "lesson"}:
+            return False
         return _memory_matches(conflict_participants[memory_id])
 
     # One-sided sufficiency (A14.0.1): a Memory Urdyn is about to show
@@ -890,4 +864,7 @@ def build_preflight(
         open_conflicts=preflight_conflicts,
         pending=pending,
         retrieval=retrieval,
+        search_index=search_index,
+        root_cause_retrieval=root_view,
+        lesson_retrieval=lesson_view,
     )

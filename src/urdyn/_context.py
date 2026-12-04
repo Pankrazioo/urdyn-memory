@@ -63,7 +63,8 @@ from __future__ import annotations
 
 import dataclasses
 
-from ._attempt import Attempt
+from ._preflight import ProjectEvidenceTrace
+from ._attempt import OUTCOME_FAILED, Attempt
 from ._chunk import EvidenceChunk
 from ._conflict import Conflict
 from ._evidence import Evidence
@@ -138,6 +139,13 @@ class ContextItem:
     `_absorb_known_failures`) -- ids only, never their content, so the
     citation costs almost nothing and stays auditable.
 
+    `outcome` is the canonical Attempt outcome for a standalone attempt,
+    distinct from `authority` and any Memory epistemic state.
+    `provenance_outcomes` carries `(attempt_id, outcome)` pairs for
+    absorbed attempts, in provenance order. Both default to unreported
+    for directly constructed legacy items: missing data never means failed
+    or succeeded. Outcome labels are included in the rendered budget cost.
+
     `conflicts_with` names every OTHER Memory id this item currently has
     an open canonical `Conflict` with (see `_conflict.py`). This is pure
     disclosure: nothing here ever resolves a conflict or prefers one
@@ -178,6 +186,13 @@ class ContextItem:
     source_path: str | None = None
     chunk_index: int | None = None
     chunk_count: int | None = None
+    outcome: str | None = None
+    provenance_outcomes: tuple[tuple[str, str], ...] = ()
+    chunk_id: str | None = None
+    start: int | None = None
+    end: int | None = None
+    semantic_score: float | None = None
+    source_id: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -226,6 +241,9 @@ class CompiledContext:
     used: int
     omitted: int
     invariants_excluded: int
+    search_index: str | None = None  # see `Preflight.search_index`; not rendered, not budgeted
+    project_evidence: tuple[ProjectEvidenceTrace, ...] = ()
+    project_evidence_informational_completeness: str = "not_assessed"
 
     def is_empty(self) -> bool:
         return not self.sections
@@ -264,6 +282,12 @@ class CompiledContext:
                 invariants_excluded=self.invariants_excluded,
             )
         )
+        if self.project_evidence:
+            counts = {reason: sum(t.reason == reason for t in self.project_evidence)
+                      for reason in ("selected", "query_token_coverage", "duplicate_text", "budget")}
+            lines.append("Document passages (query-token coverage and semantic winners): " +
+                         ", ".join(f"{reason}={count}" for reason, count in counts.items()) +
+                         "; informational completeness not assessed.")
         return lines
 
     def render(self) -> str:
@@ -302,8 +326,16 @@ class CompiledContext:
         return "\n".join(lines)
 
 
+def _attempt_outcome_label(outcome: str | None) -> str:
+    label = "unreported" if outcome is None else _safe(outcome)
+    warning = "; not a recommendation" if outcome == OUTCOME_FAILED else ""
+    return f"outcome: {label}{warning}"
+
+
 def _render_item(item: ContextItem) -> str:
-    if item.authority is None:
+    if item.kind == "attempt":
+        lines = [f"- [{item.entity_id}] (attempt {_attempt_outcome_label(item.outcome)}) {_safe(item.content)}"]
+    elif item.authority is None:
         lines = [f"- [{item.entity_id}] {_safe(item.content)}"]
     else:
         lines = [f"- [{item.entity_id}] ({item.authority}) {_safe(item.content)}"]
@@ -315,7 +347,9 @@ def _render_item(item: ContextItem) -> str:
         else:
             lines.append(f"  source: {_safe(item.source_path)}")
     if item.provenance:
-        cited = ", ".join(f"[{entity_id}]" for entity_id in item.provenance)
+        outcomes = dict(item.provenance_outcomes)
+        cited = ", ".join(f"[{entity_id}] ({_attempt_outcome_label(outcomes.get(entity_id))})"
+                          for entity_id in item.provenance)
         lines.append(f"  from attempt {cited}")
     if item.conflicts_with:
         conflicting = ", ".join(f"[{memory_id}]" for memory_id in item.conflicts_with)
@@ -405,6 +439,7 @@ def compile_context(
     open_conflicts: list[Conflict],
     retrieval: SemanticState | None,
     project_evidence: tuple[tuple[Evidence, str, EvidenceChunk], ...] = (),
+    search_index: str | None = None,
 ) -> CompiledContext:
     """Pure composition/budgeting/rendering logic over ALREADY
     relevance-admitted candidates. `Urdyn.context()` is the only caller
@@ -465,6 +500,7 @@ def compile_context(
     """
     conflict_partners = _conflict_partner_map(open_conflicts)
     absorbed_by_root_cause, standalone_attempts = _absorb_known_failures(root_causes, known_failures)
+    attempt_outcomes = {attempt.attempt_id: attempt.outcome for attempt in known_failures}
 
     def _memory_item(
         memory: Memory, kind: str, *, provenance: tuple[str, ...] = ()
@@ -475,6 +511,7 @@ def compile_context(
             content=memory.content,
             authority=memory.epistemic_state,
             provenance=provenance,
+            provenance_outcomes=tuple((attempt_id, attempt_outcomes[attempt_id]) for attempt_id in provenance),
             conflicts_with=conflict_partners.get(memory.memory_id, ()),
         )
         return item, memory.evidence_ids
@@ -512,6 +549,7 @@ def compile_context(
             kind="attempt",
             content=f"{attempt.task} -- {attempt.approach}",
             authority=None,
+            outcome=attempt.outcome,
         )
         candidates.append((SECTION_HISTORY, item, attempt.evidence_ids))
 
@@ -595,4 +633,5 @@ def compile_context(
         used=used,
         omitted=total_candidates - selected_count,
         invariants_excluded=invariants_excluded,
+        search_index=search_index,
     )

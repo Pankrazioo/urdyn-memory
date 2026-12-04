@@ -1,0 +1,16 @@
+{
+  "policy": "Expected outcomes fixed before execution; candidates are proposals, not relevance proofs.",
+  "memories": [
+    {"id": "backup-a", "text": "Database backup failed because the archive volume was full."},
+    {"id": "backup-b", "text": "Database backup failed because the snapshot service was stopped."},
+    {"id": "catalog", "text": "The catalog cache retains obsolete entries until its timer expires."},
+    {"id": "certificate", "text": "Il collegamento sicuro fallisce perché il certificato è scaduto."}
+  ],
+  "queries": [
+    {"id": "multiple", "text": "Database backup", "admitted": ["backup-a", "backup-b"], "relevant": ["backup-a", "backup-b"]},
+    {"id": "exact", "text": "The catalog cache retains obsolete entries until its timer expires.", "admitted": ["catalog"], "relevant": ["catalog"]},
+    {"id": "paraphrase", "text": "Why am I still seeing outdated product listings?", "admitted": [], "relevant": ["catalog"]},
+    {"id": "cross-language", "text": "Why is the secure connection failing due to an expired certificate?", "admitted": [], "relevant": ["certificate"]},
+    {"id": "unrelated", "text": "How does lunar gravity affect ocean tides?", "admitted": [], "relevant": []}
+  ]
+}

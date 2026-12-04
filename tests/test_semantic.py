@@ -63,6 +63,7 @@ def fake_semantic(monkeypatch):
     (real revision resolution is tested separately, against the real
     `huggingface_hub` cache, in the real-model integration test)."""
     import urdyn._semantic as semantic
+    monkeypatch.setattr(semantic, "default_runtime_available", lambda: True)
 
     fake_model = _FakeStaticModel()
     monkeypatch.setattr(semantic, "load_model_for_setup", lambda model_id=None: fake_model)
@@ -87,20 +88,12 @@ def fake_semantic(monkeypatch):
 
 
 def _block_semantic_runtime(monkeypatch):
-    """Simulate the `[semantic]` extra not being installed: block
-    `import onnxruntime` and evict any already-imported `_semantic`
-    module so the next `from . import _semantic` re-executes its
-    top-level `import onnxruntime`, hitting the block.
+    """Simulate neither optional semantic extra being installed.
 
-    [A16.3] This blocks `onnxruntime`, the package that actually marks
-    the extra's presence since the backend moved off model2vec. Getting
-    this wrong is not a cosmetic detail: while migrating these tests,
-    blocking the now-unimported `model2vec` made the simulation a silent
-    no-op, and `test_semantic_setup_raises_clear_error_without_the_extra`
-    fell straight through into the REAL setup path and started
-    downloading the model from the network -- the exact thing the suite
-    must never do. Whatever this blocks must stay the package
-    `_semantic.py` genuinely imports.
+    NumPy is the only top-level dependency of `_semantic`: the default
+    ONNX runtime and hub imports are delayed so an external client only
+    needs the lightweight `semantic-backend` extra. Blocking NumPy keeps
+    this test on the genuine missing-extra path without any download.
 
     Deleting `sys.modules["urdyn._semantic"]` alone is not
     enough: once a submodule has been imported anywhere in the process,
@@ -113,7 +106,7 @@ def _block_semantic_runtime(monkeypatch):
     module instead of re-raising ImportError)."""
     import urdyn
 
-    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    monkeypatch.setitem(sys.modules, "numpy", None)
     monkeypatch.delitem(sys.modules, "urdyn._semantic", raising=False)
     monkeypatch.delattr(urdyn, "_semantic", raising=False)
 
@@ -411,11 +404,14 @@ def test_semantic_setup_persists_model_metadata(tmp_path, fake_semantic):
 
     with SemanticIndexStore.create_or_open(cx._semantic_db_path) as store:
         meta = store.meta()
-    assert meta.provider == semantic.SEMANTIC_PROVIDER
+    # The stored provider is the base provider plus the index's
+    # representation reference (so that older builds refuse the index).
+    from urdyn._representation import base_provider
+    assert base_provider(meta.provider) == semantic.SEMANTIC_PROVIDER != meta.provider
     assert meta.model_id == semantic.SEMANTIC_MODEL_ID
     assert meta.model_revision == "fake-revision"
     assert meta.dimensions == _FAKE_DIM
-    assert meta.normalization == "l2"
+    assert meta.normalization == semantic.SEMANTIC_NORMALIZATION  # versioned, no longer "l2"
     assert meta.status == "ready"
 
 
@@ -467,13 +463,14 @@ def _root_cause_with_own_evidence(cx, content):
 
 def test_preflight_admits_a_semantic_paraphrase_lexical_alone_would_miss(tmp_path, fake_semantic):
     cx = Urdyn.init(tmp_path, "dev")
-    _verified_lesson(cx, "alpha topic explained in the original wording")
+    lesson = _verified_lesson(cx, "alpha topic explained in the original wording")
     cx.semantic_setup()
 
     # shares zero significant tokens with the stored lesson, but the fake
     # embedding maps both to the same "alpha" concept
     result = cx.preflight("a completely different phrasing that happens to be about alpha")
-    assert len(result.verified_lessons) == 1
+    proposal = _assert_lesson_proposal(result, lesson)
+    assert proposal.semantic_score is not None
 
 
 def test_guard_abstains_on_a_thin_margin_even_with_a_top1_candidate(tmp_path, fake_semantic):
@@ -588,7 +585,11 @@ def test_portability_copied_workspace_preserves_canonical_ids_and_semantic_resul
 
     copied = Urdyn.open(dst)
     result = copied.preflight("a completely different phrasing that happens to be about alpha")
-    assert [m.memory_id for m in result.verified_lessons] == [lesson.memory_id]
+    proposal = _assert_lesson_proposal(result, lesson)
+    assert proposal.semantic_score is not None
+    assert copied.urdyn_id == cx.urdyn_id
+    for eid in lesson.evidence_ids:
+        assert copied.get_evidence(eid) == cx.get_evidence(eid)
 
 
 def test_portability_missing_semantic_index_after_copy_falls_back_safely(tmp_path, fake_semantic):
@@ -646,15 +647,13 @@ def test_very_short_single_word_query_does_not_crash_semantic_widening(tmp_path,
 
 
 def test_fts_disabled_semantic_enabled_still_widens_via_semantic(tmp_path, fake_semantic, monkeypatch):
-    """FTS5 unavailable (simulated the same way `test_search_index.py`
-    does) must not disable the independent semantic channel: the two
-    widening channels are meant to degrade independently."""
+    """FTS-disabled premise retained; independent semantic channel supplies exact Lesson candidate and score."""
     import urdyn._store as store_module
 
     monkeypatch.setattr(store_module, "_try_create_search_index", lambda connection: False)
 
     cx = Urdyn.init(tmp_path, "dev")
-    _verified_lesson(cx, "alpha topic explained in the original wording")
+    lesson = _verified_lesson(cx, "alpha topic explained in the original wording")
     cx.semantic_setup()
 
     from urdyn._store import MemoryStore
@@ -663,7 +662,8 @@ def test_fts_disabled_semantic_enabled_still_widens_via_semantic(tmp_path, fake_
         assert store.fts_enabled is False
 
     result = cx.preflight("a completely different phrasing that happens to be about alpha")
-    assert len(result.verified_lessons) == 1  # semantic channel alone still recovers it
+    proposal = _assert_lesson_proposal(result, lesson)
+    assert proposal.semantic_score is not None  # semantic channel alone still recovers it
 
 
 def test_both_fts_and_semantic_unavailable_falls_back_to_pure_lexical(tmp_path, monkeypatch):
@@ -801,7 +801,10 @@ def test_semantic_admitted_ids_eligible_ids_does_not_auto_promote_below_floor():
         def encode(self, texts):
             return np.array([[1.0, 0.0]], dtype=np.float32)
 
-    weak_vec = vector_to_blob(np.array([0.05, 0.0], dtype=np.float32))  # cos=0.05, well below 0.20
+    # cos=0.05 with the query, well below 0.20. Stored rows must be
+    # unit vectors (the ranking's own precondition, now enforced on read),
+    # so the weak candidate is a unit vector at that angle, not [0.05, 0].
+    weak_vec = vector_to_blob(np.array([0.05, np.sqrt(1 - 0.05**2)], dtype=np.float32))
     stored_vectors = [("only-eligible", weak_vec)]
 
     result = semantic_admitted_ids(
@@ -871,42 +874,47 @@ def test_guard_attempt_pool_ignores_succeeded_attempts_for_eligibility(tmp_path,
 # ---------------------------------------------------------------------------
 
 
-def test_preflight_corroboration_admits_a_near_floor_memory_with_independently_relevant_attempt(
-    tmp_path, fake_semantic
+@pytest.mark.parametrize("linked_first", [True, False], ids=["linked-top", "unlinked-top"])
+def test_preflight_corroboration_proposes_without_root_admission(
+    tmp_path, fake_semantic, monkeypatch, linked_first
 ):
-    """The one mechanism A7.6 validated as safe and useful: when normal
-    semantic admission abstains (here: two root causes tie exactly, so
-    the margin check rejects both), a related, INDEPENDENTLY admitted
-    failed Attempt (real relationship: shared Evidence) rescues the tied
-    candidate instead of leaving preflight() empty.
+    """The legacy fallback inspects the actual top candidate, not every tie.
 
-    [A23.1] The tie is built from ROOT CAUSES rather than verified
-    lessons, as it was until A23.1. Corroboration itself is unchanged and
-    still considers root causes and verified lessons alike (see
-    `_preflight_corroboration_admitted`), but a lesson tie no longer
-    reaches the abstention this test needs as its premise: verified
-    lessons now have their own bounded set admission channel, which
-    admits both sides of such a tie directly. Root causes are the kind
-    that still depends solely on the single-winner MEMORY pool, so they
-    are what can still exhibit -- and therefore still test -- the
-    corroboration fallback."""
+    Control equal-score order explicitly rather than relying on random canonical
+    IDs and SQLite vector ordering. Neither branch admits a root cause.
+    """
+    import urdyn._semantic as semantic
     cx = Urdyn.init(tmp_path, "dev")
     ev = cx.add_evidence("shared evidence for corroboration", kind="test_result")
-    cx.remember("alpha", kind="root_cause", epistemic_state="inferred", evidence=[ev])
-    _root_cause_with_own_evidence(cx, "alpha")  # exact tie -> margin floor rejects both on its own
-    # related Attempt, sharing `ev`, independently and strongly relevant
-    # to the same query on its own terms (own score clears ATTEMPT's floor)
+    linked = cx.remember("alpha", kind="root_cause", epistemic_state="inferred", evidence=[ev])
+    other = _root_cause_with_own_evidence(cx, "alpha")
     cx.record_attempt(task="alpha", approach="alpha", outcome="failed", evidence=[ev])
     cx.semantic_setup()
+    original_rank = semantic.semantic_rank_eligible
+    top_id = linked.memory_id if linked_first else other.memory_id
+    controlled = []
 
-    # diluted so the LEXICAL/FTS channel (a single shared word, "alpha",
-    # against a query with 10+ tokens) stays silent -- isolates the
-    # semantic+corroboration path this test is actually about, exactly
-    # like the existing thin-margin guard test above does
-    diluted_query = "totally unrelated wording that still somehow concerns alpha topics here and nothing else"
-    result = cx.preflight(diluted_query)
-    surfaced_ids = {m.memory_id for m in result.root_causes}
-    assert len(surfaced_ids) == 1  # corroboration rescues exactly the pool's own rank-1, not both, not neither
+    def ranked(*args, **kwargs):
+        rows = original_rank(*args, **kwargs)
+        if {mid for mid, score in rows} == {linked.memory_id, other.memory_id}:
+            assert len({score for mid, score in rows}) == 1
+            controlled.append(True)
+            return sorted(rows, key=lambda item: item[0] != top_id)
+        return rows
+
+    monkeypatch.setattr(semantic, "semantic_rank_eligible", ranked)
+    result = cx.preflight("totally unrelated wording that still somehow concerns alpha topics here and nothing else")
+    assert controlled, "the equal-score fixture must exercise controlled ranking"
+    assert result.root_causes == ()
+    decisions = result.root_cause_retrieval.decisions
+    assert {d.memory.memory_id for d in decisions} == {linked.memory_id, other.memory_id}
+    assert all(d.decision == "candidate" for d in decisions)
+    assert all(d.semantic_score is not None for d in decisions)
+    assert next(d.memory for d in decisions if d.memory.memory_id == linked.memory_id) == linked
+    assert next(d.memory for d in decisions if d.memory.memory_id == other.memory_id) == other
+    assert {d.memory.memory_id for d in decisions if "attempt_evidence" in d.channels} == {linked.memory_id}
+    expected = {linked.memory_id} if linked_first else set()
+    assert {d.memory.memory_id for d in decisions if "semantic_provenance_policy" in d.channels} == expected
 
 
 def test_preflight_corroboration_rejects_a_merely_present_unrelated_attempt(tmp_path, fake_semantic):
@@ -980,19 +988,7 @@ def test_guard_never_gets_structural_corroboration_widening(tmp_path, fake_seman
 
 
 def test_preflight_favors_recall_guard_favors_precision_on_the_same_query(tmp_path, fake_semantic):
-    """The explicit A7.7 product decision, proven on ONE shared query:
-    preflight() surfaces useful experience where guard() -- deliberately
-    not widened the same way -- abstains. The two APIs are not required
-    to agree.
-
-    [A23.1] The asymmetry is unchanged and, if anything, sharper: what
-    carries the lesson into preflight() is now the verified-lesson set
-    admission channel rather than the corroboration fallback (the
-    corroboration mechanism itself is covered, unchanged, by the three
-    root-cause tests above). guard()'s SKILL pool is untouched by A23.1
-    -- it still asks the single-winner question, still has the identical
-    tie, and still abstains, which is the half of this test that
-    discriminates."""
+    """Preflight exposes scored Lesson proposal and failed history, while tied Skill guard continues to abstain. Skill-purpose does not match diluted query."""
     cx = Urdyn.init(tmp_path, "dev")
     ev = cx.add_evidence("shared evidence for corroboration", kind="test_result")
     lesson = cx.learn("alpha", supporting_evidence=[ev], verified=True)
@@ -1007,7 +1003,9 @@ def test_preflight_favors_recall_guard_favors_precision_on_the_same_query(tmp_pa
     preflight_result = cx.preflight(diluted_query)
     guard_result = cx.guard(diluted_query)
 
-    assert lesson.memory_id in {m.memory_id for m in preflight_result.verified_lessons}  # recall
+    proposal = _assert_lesson_proposal(preflight_result, lesson)
+    assert proposal.semantic_score is not None
+    assert preflight_result.known_failures  # Attempt policy is unchanged
     # guard's own skill pool has the identical tie (two "alpha" skills,
     # cos=1.0 each) -- margin floor rejects it, and guard has no
     # corroboration fallback to rescue it the way preflight does
@@ -1073,11 +1071,16 @@ def test_corroboration_does_not_crash_without_the_extra(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _meta(model_id, *, provider=None, normalization="l2", dimensions=384, status="ready"):
+def _meta(model_id, *, provider=None, normalization=None, dimensions=384, status="ready"):
     """A `SemanticMeta` built directly, so index-compatibility can be
-    tested without standing up a workspace for every variation."""
+    tested without standing up a workspace for every variation.
+    `normalization` defaults to this build's versioned identity;
+    the legacy 0.4.0 "l2" is refused (see test_semantic_numeric_contract)."""
     import urdyn._semantic as semantic
     from urdyn._semantic_store import SemanticMeta
+
+    if normalization is None:
+        normalization = semantic.SEMANTIC_NORMALIZATION
 
     return SemanticMeta(
         provider=semantic.SEMANTIC_PROVIDER if provider is None else provider,
@@ -1153,17 +1156,14 @@ def test_index_from_a_foreign_model_provider_or_normalization_is_refused():
     assert semantic.artifact_for_index(_meta("")) is None
     assert semantic.artifact_for_index(_meta(good, provider="model2vec")) is None
     assert semantic.artifact_for_index(_meta(good, normalization="none")) is None
+    assert semantic.artifact_for_index(_meta(good, normalization=semantic.LEGACY_SEMANTIC_NORMALIZATION)) is None
     # a well-formed identity naming an artifact this build cannot load
     unknown = f"{semantic.SEMANTIC_MODEL_REPO}@{semantic.SEMANTIC_MODEL_REVISION}#onnx/model_made_up.onnx"
     assert semantic.artifact_for_index(_meta(unknown)) is None
 
 
 def test_a_pre_a16_3_potion_index_degrades_to_lexical_and_is_rebuildable(tmp_path, fake_semantic):
-    """[A16.3] The honest upgrade story, end to end: canonical
-    memory survives untouched, the OLD derived semantic index is refused
-    rather than misread as if it were this backend's, retrieval degrades
-    to lexical/FTS, and a fresh `semantic_setup()` restores the semantic
-    channel. No vector migration exists, and none is promised."""
+    """Legacy index refusal, canonical recall and lexical Attempt recovery retained; rebuild restores ready scored proposal, not old semantic-only admission."""
     cx = Urdyn.init(tmp_path, "dev")
     lesson = _verified_lesson(cx, "alpha content")
     cx.record_attempt(task="Fix connection pool exhaustion", approach="closed leaks", outcome="failed")
@@ -1188,7 +1188,10 @@ def test_a_pre_a16_3_potion_index_degrades_to_lexical_and_is_rebuildable(tmp_pat
 
     cx.semantic_setup()  # the documented remedy: rebuild, do not migrate
     recovered = cx.preflight("a completely different phrasing that happens to be about alpha")
-    assert lesson.memory_id in {m.memory_id for m in recovered.verified_lessons}
+    proposal = _assert_lesson_proposal(recovered, lesson)
+    assert proposal.semantic_score is not None
+    assert recovered.retrieval.status == "ready"
+    assert lesson in cx.state()
 
 
 # ---------------------------------------------------------------------------
@@ -1201,6 +1204,7 @@ def test_setup_reports_a_urdyn_error_when_the_model_cannot_be_loaded(tmp_path, m
     Urdyn's own error type, not as a raw onnxruntime/huggingface_hub
     traceback (which the CLI would print verbatim)."""
     import urdyn._semantic as semantic
+    monkeypatch.setattr(semantic, "default_runtime_available", lambda: True)
 
     cx = Urdyn.init(tmp_path, "dev")
 
@@ -1213,13 +1217,13 @@ def test_setup_reports_a_urdyn_error_when_the_model_cannot_be_loaded(tmp_path, m
 
 
 def test_setup_failure_leaves_a_previously_built_index_intact(tmp_path, fake_semantic, monkeypatch):
-    """Fail closed: a setup that cannot load a model must not destroy the
-    index that was already there and working."""
+    """Failed setup preserves raw index bytes and canonical Lesson; recovered channel is ready with exact scored candidate."""
     import urdyn._semantic as semantic
 
     cx = Urdyn.init(tmp_path, "dev")
     lesson = _verified_lesson(cx, "alpha content")
     cx.semantic_setup()
+    before_index = cx._semantic_db_path.read_bytes()
 
     # a flag rather than `monkeypatch.undo()`: undo would also revert the
     # `fake_semantic` fixture's own patches and quietly turn the rest of
@@ -1236,9 +1240,14 @@ def test_setup_failure_leaves_a_previously_built_index_intact(tmp_path, fake_sem
     with pytest.raises(UrdynSemanticUnavailableError):
         cx.semantic_setup()
 
+    assert cx._semantic_db_path.read_bytes() == before_index
+
     failing["now"] = False
     result = cx.preflight("a completely different phrasing that happens to be about alpha")
-    assert lesson.memory_id in {m.memory_id for m in result.verified_lessons}
+    proposal = _assert_lesson_proposal(result, lesson)
+    assert proposal.semantic_score is not None
+    assert result.retrieval.status == "ready"
+    assert lesson in cx.state()
 
 
 def test_retrieval_degrades_when_the_cached_artifact_is_gone(tmp_path, fake_semantic, monkeypatch):
@@ -1319,7 +1328,9 @@ def test_retrieval_never_asks_the_network_for_a_missing_artifact(monkeypatch):
         seen[filename] = local_files_only
         raise OSError("not cached")
 
-    monkeypatch.setattr(semantic.huggingface_hub, "hf_hub_download", _fake_download)
+    monkeypatch.setattr(semantic, "_artifact_path", lambda artifact, *, local_files_only: _fake_download(
+        semantic.SEMANTIC_MODEL_REPO, artifact, local_files_only=local_files_only
+    ))
     with pytest.raises(OSError):
         semantic.load_model_for_retrieval(semantic.ARTIFACT_PORTABLE)
     assert seen and all(local_only is True for local_only in seen.values())
@@ -1352,3 +1363,15 @@ def test_encoding_is_chunked_so_peak_memory_does_not_scale_with_the_workspace():
     assert max(batch_sizes) <= semantic.SEMANTIC_ENCODE_BATCH_SIZE
     assert sum(batch_sizes) == total
     assert encoder.encode([]).shape[0] == 0
+
+
+def _assert_lesson_proposal(result, lesson):
+    """lesson-query-v2 preserves identity/provenance without indirect admission."""
+    view = result.lesson_retrieval
+    assert view.policy_version == "lesson-query-v2"
+    decision = next(d for d in view.decisions if d.memory.memory_id == lesson.memory_id)
+    assert decision.memory == lesson
+    assert decision.memory.evidence_ids == lesson.evidence_ids
+    assert decision.decision == "candidate"
+    assert lesson.memory_id not in {m.memory_id for m in result.verified_lessons}
+    return decision
