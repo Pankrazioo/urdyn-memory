@@ -399,3 +399,18 @@ def test_cli_skills_and_guard_end_to_end(tmp_path, monkeypatch, capsys):
     unrelated_out = capsys.readouterr().out
     assert exit_code == 0
     assert "No known Urdyn warnings for this action." in unrelated_out
+
+
+def test_cli_version_prints_the_package_version(capsys):
+    from importlib.metadata import PackageNotFoundError, version
+
+    from urdyn._cli import main
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    try:
+        expected = version("urdyn-memory")
+    except PackageNotFoundError:
+        expected = "unknown (source checkout)"
+    assert capsys.readouterr().out.strip() == f"urdyn {expected}"

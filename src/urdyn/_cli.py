@@ -112,6 +112,14 @@ def _print_retrieval(state) -> None:
     print(f"Retrieval: {state.retrieval_mode()}")
 
 
+def _package_version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("urdyn-memory")
+    except PackageNotFoundError:  # running from a source checkout
+        return "unknown (source checkout)"
+
+
 class _SafeArgumentParser(argparse.ArgumentParser):
     """`argparse.ArgumentParser` that renders its own error messages
     through the same terminal-safety boundary as everything else.
@@ -132,6 +140,7 @@ class _SafeArgumentParser(argparse.ArgumentParser):
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = _SafeArgumentParser(prog="urdyn", description="Urdyn Memory Engine")
+    parser.add_argument("--version", action="version", version=f"urdyn {_package_version()}")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("json", help="Versioned Engine JSON operations", add_help=False)
     subparsers.add_parser("documents", help="Inspect and resolve document passages (versioned JSON)", add_help=False)

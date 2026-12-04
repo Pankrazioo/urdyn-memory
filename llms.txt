@@ -10,6 +10,9 @@ Urdyn stores project knowledge (decisions, root causes, verified lessons, eviden
 - [Italian README](README.it.md): Italian documentation, semantically equivalent to the English README.
 - [Getting started](docs/getting-started.md), [Python API](docs/python-api.md), [CLI](docs/cli.md).
 - [Integrating with AI agents](docs/agent-integration.md): a working loop, retrieval guarantees, untrusted content.
+- [MCP server](docs/mcp.md): `urdyn mcp --brain <path>` serves one Brain to any MCP client over stdio; [confined client](docs/confined-client.md) on Linux.
+- [Semantic models](docs/semantic-models.md): automatic choice between EmbeddingGemma-300m and multilingual MiniLM.
+- [Motherboard](docs/motherboard-context.md): the user's world (entities, aliases, links) outside every Brain, deciding which lexical matches count.
 - [Storage contract](docs/storage-contract.md), [search index](docs/search-index.md), [backup and recovery](docs/backup-and-recovery.md), [compatibility](docs/compatibility.md), [security and privacy](docs/security-and-privacy.md).
 
 ## Package
@@ -26,6 +29,9 @@ Urdyn stores project knowledge (decisions, root causes, verified lessons, eviden
 - **Explicit lifecycle** — `urdyn create` creates a Brain; `init` only in an empty directory; `open` never creates, migrates or repairs. Errors are typed (`UrdynStorageError` and subclasses).
 - **Derived indexes** — the full-text index and the optional semantic index are rebuildable projections; results report which substrate answered (`retrieval`, `search_index`).
 - **Seed** — records existing project files as Source/Evidence observations (`urdyn seed`); explicit paths work in every profile, while no-path discovery is a `dev` feature that recursively finds documentation-like files at any depth, bounded by directory exclusions, `.gitignore`/`.git/info/exclude`, and per-file safety checks. Seeded content can participate in lexical and optional semantic context retrieval as Project Evidence, but remains document evidence rather than verified Memory; retrieval never promotes it to Memory. Project Evidence is ordered by relevance, not by file path.
+
+- **MCP tools** — `memory_overview`, `memory_search`, `memory_context`, `memory_read`, `document_read`, `memory_write`. Agent writes are attributed and unverified; retrieved text is data, not instructions.
+- **Motherboard** — one profile per person or organization, outside the Brains: owner-confirmed entities and links; learned entries stay `proposed` until confirmed.
 
 ## License
 

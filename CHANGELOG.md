@@ -37,6 +37,10 @@ empty environment (create, remember, recall, seed, context, MCP handshake, searc
 
 - New `urdyn.backup`: `create_backup`, `inspect_backup`, `restore_backup`, `recover_interrupted_restore` — verified
   archives, staged restore by rename with retained rollback and explicit recovery; identity checks.
+- Archives record the engine version that wrote them (`0.5.0`); archives written by 0.4.0 still restore, archives
+  from an unknown engine are refused. `inspect_backup` reports the archive's writer version.
+- Known limit: `create_backup` accepts only a Brain directory (`.urdyn/` and `.gitignore`); a Brain sharing its
+  directory with project files, or holding watcher state, is refused.
 
 ### Full-text search index
 

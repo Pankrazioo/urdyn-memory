@@ -238,9 +238,11 @@ brain.semantic_setup()  # ricostruisce l'indice derivato
 ```python
 from urdyn import backup
 
-backup.create_backup("my-project", "my-project-backup.zip")
-backup.restore_backup("my-project", "my-project-backup.zip")
+backup.create_backup("my-brain", "my-brain-backup.zip")
+backup.restore_backup("my-brain", "my-brain-backup.zip")
 ```
+
+Un backup copre una directory Brain: una che contiene solo `.urdyn/` e `.gitignore`, come un Brain `general` servito agli agenti con `urdyn mcp --brain`. Un Brain che condivide la directory con file di progetto, o un Brain `dev` con lo stato del watcher, per ora viene rifiutato; il backup di questi casi è previsto nella prossima release. Gli archivi registrano la versione del motore che li ha scritti; la 0.5.0 ripristina archivi scritti dalla 0.4.0 e dalla 0.5.0.
 
 Il ripristino passa da uno staging, è atomico, conserva il Brain precedente e rifiuta l'archivio di un Brain diverso. I Brain scritti da Urdyn 0.1.0–0.4.0 si aprono senza modifiche; gli store Cortex dell'epoca di sviluppo sono rifiutati, mai migrati implicitamente. L'indice full-text si verifica e si ricostruisce esplicitamente con `urdyn search-index status|rebuild`, che recupera anche un indice danneggiato dopo una copia di sicurezza. Vedi [backup e ripristino](docs/backup-and-recovery.md), [indice di ricerca](docs/search-index.md) e [compatibilità](docs/compatibility.md) (documentazione in inglese).
 

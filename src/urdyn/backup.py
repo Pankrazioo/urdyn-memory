@@ -22,7 +22,10 @@ from ._lifecycle import lifecycle, lifecycle_many, normalize_location, sync_dire
 from functools import wraps
 
 FORMAT_VERSION = 1
-ENGINE_VERSION = "0.4.0"
+ENGINE_VERSION = "0.5.0"
+# Engine versions whose archives this engine restores. Archive format 1 is
+# unchanged since 0.4.0; an archive from a newer engine is refused.
+READABLE_ENGINE_VERSIONS = frozenset({"0.4.0", "0.5.0"})
 MANIFEST_FILE = ".urdyn/manifest.json"
 DATABASE_FILE = ".urdyn/memory.db"
 ARCHIVE_MANIFEST = "backup.json"
@@ -269,7 +272,7 @@ def _checked_archive(source):
         metadata = json.loads(archive.read(ARCHIVE_MANIFEST))
         if not isinstance(metadata, dict) or metadata.get("format") != FORMAT_VERSION:
             raise BackupError("Incompatible backup format")
-        if metadata.get("urdyn_memory") != ENGINE_VERSION:
+        if metadata.get("urdyn_memory") not in READABLE_ENGINE_VERSIONS:
             raise BackupError("Incompatible Urdyn version")
         files = metadata.get("files")
         if not isinstance(files, dict) or set(files) != set(names) - {ARCHIVE_MANIFEST}:
@@ -318,7 +321,7 @@ def inspect_backup(source):
             _validate_urdyn(check_root)
             inspected = Urdyn.open(check_root)
             has_memories = bool(inspected.state())
-    return json.dumps({"format": FORMAT_VERSION, "urdyn_memory": ENGINE_VERSION,
+    return json.dumps({"format": FORMAT_VERSION, "urdyn_memory": metadata["urdyn_memory"],
                        "brain_id": inspected.urdyn_id, "profile": inspected.profile,
                        "has_memories": has_memories}, sort_keys=True)
 

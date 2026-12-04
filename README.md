@@ -243,9 +243,11 @@ The CLI/API boundary is deliberate: Urdyn provides the memory engine and its rul
 ```python
 from urdyn import backup
 
-backup.create_backup("my-project", "my-project-backup.zip")
-backup.restore_backup("my-project", "my-project-backup.zip")
+backup.create_backup("my-brain", "my-brain-backup.zip")
+backup.restore_backup("my-brain", "my-brain-backup.zip")
 ```
+
+A backup covers a Brain directory: one that holds only `.urdyn/` and `.gitignore`, such as a `general` Brain served to agents with `urdyn mcp --brain`. A Brain that shares its directory with project files, or a `dev` Brain with watcher state, is refused for now; backing those up is planned for the next release. Archives record the engine version that wrote them; 0.5.0 restores archives written by 0.4.0 and 0.5.0.
 
 Restore is staged and atomic, keeps the previous Brain, and refuses an archive of a different Brain. Brains written by Urdyn 0.1.0–0.4.0 open unchanged; development-era Cortex stores are refused, never migrated implicitly. The full-text index can be checked and rebuilt explicitly with `urdyn search-index status|rebuild`, which also recovers a damaged index with a safety copy. See [backup and recovery](docs/backup-and-recovery.md), [search index](docs/search-index.md) and [compatibility](docs/compatibility.md).
 
