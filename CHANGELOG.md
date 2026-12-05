@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.5.1 — 2026-12-05
+
+Agents and backups, after testing Claude Code, Codex and Antigravity CLI working on one project
+through one Brain: connect each client once, agents correct each other's memories, and every
+session starts with the rules in force.
+
+### Agents over MCP
+
+- Refused calls say what is wrong: a stable `error` code, the `field` and a fixed `hint`
+  (`missing_argument`, `invalid_argument`, `revision_conflict`, ...), never an argument value or
+  internal detail. Every `memory_write` field has a description. See `docs/mcp.md`.
+  `memory_search` and `memory_context` also accept `query` for their text, the name agents try first.
+- `urdyn mcp` sends agents a slim packet: memories, notes and passages with the ids needed for
+  follow-up calls; retrieval diagnostics stay on the host (`--diagnostics` sends them). Selection is
+  unchanged. Over 24 tasks on a real work Brain the median packet goes from 6,362 to 2,379 characters
+  (records only) and from 10,647 to 6,418 (with documents).
+- `urdyn connect CLIENT` connects Claude Code, Codex, Antigravity CLI, Cursor or Claude Desktop once:
+  each session then uses the Brain of its folder, a Brain inside the project or one chosen with
+  `urdyn link FOLDER --brain DIR`; other folders get no memory tools. `--brain` ties a client to one
+  Brain. It shows a diff first, changes files only with `--apply`, keeps a backup and touches only
+  Urdyn's entries. `urdyn disconnect` reverses it.
+- Session hook for Claude Code and Codex: `urdyn hook session-start` gives each new or compacted
+  session a short brief of its folder's Brain (rules and corrections in force, open tasks, recent
+  decisions and results, areas).
+- An agent can correct or complete another agent's memory (`relation_kind` `corrects` or
+  `completes`) without overwriting it: the original keeps its author and is marked `corrected_by` /
+  `completed_by`, the replacement travels with it, and the overview stops listing it.
+
+### Backup
+
+- A Brain inside a project directory can be backed up and restored: only `.urdyn/` is archived and
+  replaced; project files are never moved, read or rewritten. The previous Brain is kept next to the
+  directory. A running dev watcher or an open SQLite journal refuses the backup with a clear message.
+- Archives written by 0.4.0, 0.5.0 and 0.5.1 restore.
+
 ## 0.5.0 — 2026-12-04
 
 First release after 0.4.0: explicit Brain lifecycle, verified backups, versioned JSON interfaces,

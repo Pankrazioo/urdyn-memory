@@ -2,6 +2,13 @@
 
 The per-destination lifecycle lock is held for canonical snapshot/activation.
 SQLite validation is delegated to the canonical store owner.
+
+A backup holds only the canonical files under `.urdyn/`. Two layouts restore:
+a Brain directory (only `.urdyn/` and `.gitignore`) is replaced as a whole
+directory, as before; a Brain inside a project directory has only its
+`.urdyn/` replaced. Restore never moves, reads or rewrites project files: in
+both layouts the staging area and the previous Brain sit next to the
+directory (`.<name>.stage`, `.<name>.rollback`), never inside it.
 """
 
 import hashlib
@@ -22,13 +29,19 @@ from ._lifecycle import lifecycle, lifecycle_many, normalize_location, sync_dire
 from functools import wraps
 
 FORMAT_VERSION = 1
-ENGINE_VERSION = "0.5.0"
+ENGINE_VERSION = "0.5.1"
 # Engine versions whose archives this engine restores. Archive format 1 is
 # unchanged since 0.4.0; an archive from a newer engine is refused.
-READABLE_ENGINE_VERSIONS = frozenset({"0.4.0", "0.5.0"})
+READABLE_ENGINE_VERSIONS = frozenset({"0.4.0", "0.5.0", "0.5.1"})
 MANIFEST_FILE = ".urdyn/manifest.json"
 DATABASE_FILE = ".urdyn/memory.db"
 ARCHIVE_MANIFEST = "backup.json"
+# Rebuildable or local files that may sit next to the canonical ones and are
+# not archived: the semantic index and the dev watcher's settings and log.
+DERIVED_FILES = frozenset({".urdyn/semantic_index.db", ".urdyn/watcher.json", ".urdyn/watcher.lock",
+                           ".urdyn/watcher.log"})
+_BRAIN_DIRECTORY_ENTRIES = frozenset({".urdyn", ".gitignore"})
+_AREA_GITIGNORE = b"# Created by Urdyn: restore area for this Brain's .urdyn/.\n*\n"
 MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 CHUNK = 1024 * 1024
@@ -64,6 +77,10 @@ def _replace(source, target):
 @_serialized
 def recover_interrupted_restore(root):
     root, stage, rollback = _paths(root)
+    if in_project(root) and (rollback / ".urdyn").is_dir() and not (root / ".urdyn").exists():
+        # an in-project restore stopped after moving `.urdyn/` aside
+        _validate_urdyn(rollback)
+        _replace(rollback / ".urdyn", root / ".urdyn")
     if rollback.exists() and not root.exists():
         _validate_urdyn(rollback)
         _replace(rollback, root)
@@ -78,32 +95,48 @@ def recover_interrupted_restore(root):
         raise BackupError("Could not recover previous Brain")
 
 
+def in_project(root):
+    """True when the Brain's directory holds anything besides `.urdyn/` and `.gitignore`."""
+    root = Path(root)
+    return root.is_dir() and any(child.name not in _BRAIN_DIRECTORY_ENTRIES for child in root.iterdir())
+
+
+def _refuse_running_watcher(urdyn_dir):
+    if not (urdyn_dir / "watcher.lock").exists():
+        return
+    from ._watcher import LOCK_RUNNING, probe_lock
+    if probe_lock(urdyn_dir).state == LOCK_RUNNING:
+        raise BackupError("The project watcher is running: stop it with `urdyn watch stop`, then retry")
+
+
 def _canonical_files(root):
     Urdyn.open(root)
-    if (root / DATABASE_FILE).exists():
-        _check_sqlite(root / DATABASE_FILE)
     urdyn_dir = root / ".urdyn"
     if urdyn_dir.is_symlink() or not urdyn_dir.is_dir():
         raise BackupError("Invalid Urdyn directory")
-    allowed = {MANIFEST_FILE, DATABASE_FILE, ".urdyn/semantic_index.db", ".gitignore"}
+    _refuse_running_watcher(urdyn_dir)
+    if (root / DATABASE_FILE).exists():
+        _check_sqlite(root / DATABASE_FILE)
+    allowed = {MANIFEST_FILE, DATABASE_FILE} | DERIVED_FILES
     actual = set()
-    for path in root.rglob("*"):
+    for path in urdyn_dir.iterdir():
         relative = path.relative_to(root).as_posix()
         if path.is_symlink():
             raise BackupError("Symlink in Brain")
-        if path.is_file():
-            if relative not in allowed or not stat.S_ISREG(path.stat().st_mode):
-                raise BackupError("Unknown file in Brain")
-            actual.add(relative)
-        elif path.is_dir():
-            if relative != ".urdyn":
-                raise BackupError("Unknown directory in Brain")
-        else:
+        if path.is_dir():
+            raise BackupError("Unknown directory in Brain")
+        if not path.is_file() or not stat.S_ISREG(path.stat().st_mode):
             raise BackupError("Unsupported file in Brain")
+        if relative.startswith(DATABASE_FILE + "-"):
+            raise BackupError("The Brain is in use (SQLite journal present): close the programs using it, then retry")
+        if relative not in allowed:
+            raise BackupError("Unknown file in Brain")
+        actual.add(relative)
     if MANIFEST_FILE not in actual:
         raise BackupError("Missing Urdyn manifest")
-    # The semantic index and .gitignore can be reconstructed. SQLite sidecars
-    # are deliberately rejected: an active writer must never be copied.
+    # Derived files and .gitignore can be reconstructed. SQLite sidecars are
+    # deliberately rejected: an active writer must never be copied. Files
+    # outside `.urdyn/` are project files: never part of a backup.
     return [name for name in (MANIFEST_FILE, DATABASE_FILE) if name in actual]
 
 
@@ -326,11 +359,88 @@ def inspect_backup(source):
                        "has_memories": has_memories}, sort_keys=True)
 
 
+def _new_area(path):
+    """A private restore area whose own `.gitignore` hides it from Git."""
+    path.mkdir(mode=0o700)
+    with open(os.open(path / ".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "wb") as out:
+        out.write(_AREA_GITIGNORE)
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def _restore_in_project(root, stage, previous, archive, metadata):
+    """Replace only `root/.urdyn` with the archive's; project files never move."""
+    current = root / ".urdyn"
+    if current.is_symlink() or (current.exists() and not current.is_dir()):
+        raise BackupError("Invalid Urdyn directory")
+    if current.exists():
+        _refuse_running_watcher(current)
+    incoming = _archive_identity(archive)
+    _refuse_replacing_another_brain(root, incoming)
+    try:
+        refuse_if_tracked(root)
+        protect_workspace(root)
+    except GitProtectionError as exc:
+        if isinstance(exc.__cause__, OSError):
+            raise exc.__cause__ from exc
+        raise BackupError(str(exc)) from exc
+    activation_started = False
+    _new_area(stage)
+    try:
+        (stage / ".urdyn").mkdir(mode=0o700)
+        for name, info in metadata["files"].items():
+            digest = hashlib.sha256()
+            with archive.open(name) as input_file, (stage / name).open("xb") as output_file:
+                while block := input_file.read(CHUNK):
+                    digest.update(block)
+                    output_file.write(block)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+            if digest.hexdigest() != info["sha256"]:
+                raise BackupError("Backup changed during restore")
+        if DATABASE_FILE not in metadata["files"]:
+            with MemoryStore.create_new(db_path_for(stage / ".urdyn")): pass
+        _validate_urdyn(stage)
+        if read_manifest(stage / ".urdyn")[LEGACY_WORKSPACE_ID_KEY] != incoming:
+            raise BackupError("Backup changed during restore")
+        sync_directory(stage / ".urdyn")
+        sync_directory(stage)
+        activation_started = True
+        retained = current.exists()
+        if retained:
+            _new_area(previous)
+            _replace(current, previous / ".urdyn")
+        try:
+            _replace(stage / ".urdyn", current)
+            _validate_urdyn(root)
+        except Exception:
+            if current.exists():
+                _replace(current, stage / ".urdyn")
+            if retained:
+                _replace(previous / ".urdyn", current)
+                shutil.rmtree(previous)
+            raise
+        shutil.rmtree(stage)
+        result = {"restored": True, "layout": "project", "previous_brain_retained": retained}
+        if retained:
+            result["previous_brain"] = str(previous / ".urdyn")
+        return json.dumps(result)
+    finally:
+        if not activation_started and stage.exists() and stage.is_dir() and not stage.is_symlink():
+            shutil.rmtree(stage)
+
+
 @_serialized
 def restore_backup(root, source):
     root, stage, rollback = _paths(root)
     if stage.exists() or rollback.exists():
-        raise BackupError("Previous restore state needs attention")
+        raise BackupError(f"Previous restore state needs attention: inspect and remove {stage.name} or "
+                          f"{rollback.name} next to the Brain, then retry")
+    if in_project(root):
+        inspect_backup(source)
+        archive, metadata = _checked_archive(source)
+        with archive:
+            return _restore_in_project(root, stage, rollback, archive, metadata)
     inspect_backup(source)
     archive, metadata = _checked_archive(source)
     owned_stage = False

@@ -77,8 +77,12 @@ L'extra semantico opzionale è l'eccezione esplicita all'assenza di download: il
 Collega qualsiasi client MCP (Claude Code, Claude Desktop, Codex, Cursor, ...) a un Brain:
 
 ```bash
-claude mcp add urdyn -- urdyn mcp --brain /percorso/assoluto/mio-progetto
+urdyn connect codex                                        # mostra cosa cambierebbe
+urdyn connect codex --apply                                # lo cambia, tenendo una copia
+urdyn link ~/lavoro/mio-progetto --brain ~/brain/mio-progetto   # facoltativo: un Brain tenuto fuori dal progetto
 ```
+
+Colleghi ogni client una volta sola: ogni sessione usa poi il Brain della sua cartella (un Brain dentro il progetto, o quello collegato con `urdyn link`); le altre cartelle non ricevono memoria. `urdyn connect` conosce Claude Code, Codex, Antigravity CLI, Cursor e Claude Desktop, e `urdyn disconnect` lo annulla. Per Claude Code e Codex aggiunge anche un hook di sessione: ogni nuova sessione parte con un breve riepilogo del Brain (regole in vigore, compiti aperti, decisioni recenti). Qualsiasi altro client esegue `urdyn mcp --brain /percorso/assoluto/mio-progetto`.
 
 L'agente cerca in un solo pacchetto a budget i record, i tuoi ricordi e i documenti del progetto, legge altro testo attorno a un passaggio e scrive ricordi propri, attribuiti e non verificati. Vedi [docs/mcp.md](docs/mcp.md) per ogni client, le opzioni e il confine di fiducia: il client non è confinato, il grant limita solo ciò che fanno gli strumenti MCP. Un launcher Linux sperimentale può confinare l'intero client ([docs/confined-client.md](docs/confined-client.md)). Gli agenti con accesso alla shell possono usare anche la CLI pubblica, e qualsiasi strumento può ricevere il contesto esportato.
 
@@ -208,7 +212,7 @@ Per i documenti di progetto seminati, la rilevanza semantica viene calcolata all
 
 ## 🛠 Ambito attuale e limiti
 
-Urdyn è software alpha (release 0.5.0). Attualmente non include:
+Urdyn è software alpha (release 0.5.1). Attualmente non include:
 
 - sincronizzazione cloud;
 - GUI o applicazione desktop;
@@ -242,7 +246,7 @@ backup.create_backup("my-brain", "my-brain-backup.zip")
 backup.restore_backup("my-brain", "my-brain-backup.zip")
 ```
 
-Un backup copre una directory Brain: una che contiene solo `.urdyn/` e `.gitignore`, come un Brain `general` servito agli agenti con `urdyn mcp --brain`. Un Brain che condivide la directory con file di progetto, o un Brain `dev` con lo stato del watcher, per ora viene rifiutato; il backup di questi casi è previsto nella prossima release. Gli archivi registrano la versione del motore che li ha scritti; la 0.5.0 ripristina archivi scritti dalla 0.4.0 e dalla 0.5.0.
+Un backup contiene i file canonici del Brain sotto `.urdyn/` e nient'altro: i file del progetto non vengono mai archiviati. Una directory Brain (solo `.urdyn/` e `.gitignore`) viene ripristinata come directory intera; per un Brain dentro un progetto viene sostituita solo la sua `.urdyn/`, e i file del progetto non vengono mai spostati, letti o riscritti. In entrambi i casi il Brain precedente resta accanto alla directory (`.<nome>.rollback`) finché non lo rimuovi. L'indice semantico e le impostazioni del watcher dev non vengono archiviati (l'indice si ricostruisce con `urdyn semantic setup`); un watcher in esecuzione va prima fermato (`urdyn watch stop`). Gli archivi registrano la versione del motore che li ha scritti; la 0.5.1 ripristina archivi scritti dalla 0.4.0, dalla 0.5.0 e dalla 0.5.1.
 
 Il ripristino passa da uno staging, è atomico, conserva il Brain precedente e rifiuta l'archivio di un Brain diverso. I Brain scritti da Urdyn 0.1.0–0.4.0 si aprono senza modifiche; gli store Cortex dell'epoca di sviluppo sono rifiutati, mai migrati implicitamente. L'indice full-text si verifica e si ricostruisce esplicitamente con `urdyn search-index status|rebuild`, che recupera anche un indice danneggiato dopo una copia di sicurezza. Vedi [backup e ripristino](docs/backup-and-recovery.md), [indice di ricerca](docs/search-index.md) e [compatibilità](docs/compatibility.md) (documentazione in inglese).
 

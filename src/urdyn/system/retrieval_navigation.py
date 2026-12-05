@@ -11,7 +11,7 @@ from urdyn._lexicon import FUNCTION_WORDS, fold_word
 from .operational import encoded
 from .neural_read import read_scope
 
-STRONG={'motivated_by','result_of','corrects','depends_on'}
+STRONG={'motivated_by','result_of','corrects','completes','depends_on'}
 ROOT_LIMIT = 4  # 8 with a profile measured worse: 83 vs 86 of 140 key records (packet budget, not roots)
 VALUE_MODES = frozenset({'integrated_value', 'integrated_context'})
 LISTED = 8  # ids listed per gate outcome; totals are always reported

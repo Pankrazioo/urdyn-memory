@@ -5,7 +5,7 @@ import re
 from . import consolidation as c
 from .neural_read import current_scope
 
-RANK={'corrects':0,'result_of':1,'motivated_by':2,'depends_on':3,'related_to':4}
+RANK={'corrects':0,'completes':0,'result_of':1,'motivated_by':2,'depends_on':3,'related_to':4}
 LIMIT=4096
 
 

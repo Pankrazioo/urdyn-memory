@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -97,7 +98,7 @@ def test_brains_without_notes_keep_the_same_packet(brain):
 def test_long_notes_are_cut_and_budget_holds(brain):
     long = 'Procedura di chiusura cassa: ' + ' '.join(f'passo {i} controllare il fondo cassa' for i in range(200))
     brain.remember(long, kind='note')
-    packet, _ = _session(StdioBroker(grant_for(brain)), INIT, _call(2, 'memory_search', text='chiusura cassa fondo'))[2]
+    packet, _ = _session(StdioBroker(grant_for(brain), diagnostics=True), INIT, _call(2, 'memory_search', text='chiusura cassa fondo'))[2]
     assert len(packet['notes'][0]['value']) == StdioBroker.NOTE_CHARS and packet['notes'][0]['value'].endswith('…')
     assert packet['used'] <= packet['budget']
 
@@ -125,3 +126,33 @@ def test_cli_serves_mcp_on_stdio(brain, tmp_path):
     packet = json.loads(lines[1]['result']['content'][0]['text'])
     assert packet['notes'][0]['value'] == 'La password del wifi è sul frigo.'
     assert b'urdyn mcp: Brain' in run.stderr
+
+
+def test_agent_view_keeps_the_memories_and_drops_diagnostics(brain):
+    calls = (INIT,
+             _call(2, 'memory_write', key='chiusura', value='Il lunedì il ristorante è chiuso.', role='decision',
+                   source='detto dal titolare', entities=['ristorante']),
+             _call(3, 'memory_search', text='quando è chiuso il ristorante'))
+    full = _session(StdioBroker(grant_for(brain), diagnostics=True), *calls)
+    lean = _session(StdioBroker(grant_for(brain)), *calls)  # same write again: reused, same packet
+    full_packet, lean_packet = full[3][0], lean[3][0]
+    assert [i['value'] for i in lean_packet['items']] == [i['value'] for i in full_packet['items']] != []
+    item = lean_packet['items'][0]
+    assert item['author'] and item['memory_id'] and item['epistemic_state'] == 'inferred'
+    for hidden in ('semantic_retrieval', 'navigation_retrieval', 'brain_id', 'used', 'budget'):
+        assert hidden not in lean_packet
+    for hidden in ('relevance', 'canonical_sha256', 'record_id', 'evidence_ids'):
+        assert hidden not in item
+    assert set(lean[2][0]) <= {'memory_id', 'version', 'reused', 'origin'}
+    assert len(json.dumps(lean_packet)) < len(json.dumps(full_packet)) / 2
+
+
+def test_agent_view_keeps_what_document_read_needs(brain):
+    (Path(brain.path) / 'manuale.md').write_text('# Manuale\n\nLa lavastoviglie si pulisce ogni venerdì sera.\n')
+    brain.seed([Path(brain.path) / 'manuale.md'])
+    packet, _ = _session(StdioBroker(grant_for(brain)), INIT,
+                         _call(2, 'memory_search', text='quando si pulisce la lavastoviglie'))[2]
+    passage = packet['documents']['items'][0]
+    assert passage['source_path'] == 'manuale.md' and 'venerdì' in passage['text']
+    assert re.fullmatch('[0-9a-f]{32}#[0-9]+', passage['chunk_id'])
+    assert 'reference' not in passage

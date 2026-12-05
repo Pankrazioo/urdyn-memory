@@ -1,4 +1,4 @@
-"""Backups record the engine that wrote them; 0.5.0 still restores 0.4.0 archives."""
+"""Backups record the engine that wrote them; older archives of format 1 still restore."""
 import json
 import zipfile
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from urdyn import Urdyn
-from urdyn.backup import ENGINE_VERSION, BackupError, create_backup, inspect_backup, restore_backup
+from urdyn.backup import ENGINE_VERSION, READABLE_ENGINE_VERSIONS, BackupError, create_backup, inspect_backup, restore_backup
 
 
 def _brain(tmp_path: Path) -> Path:
@@ -32,8 +32,14 @@ def test_new_backup_records_this_engine_version(tmp_path):
     root = _brain(tmp_path)
     archive = tmp_path / "b.zip"
     create_backup(root, archive)
-    assert ENGINE_VERSION == "0.5.0"
-    assert json.loads(inspect_backup(archive))["urdyn_memory"] == "0.5.0"
+    assert json.loads(inspect_backup(archive))["urdyn_memory"] == ENGINE_VERSION
+
+
+def test_engine_version_is_the_package_version():
+    import tomllib
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert ENGINE_VERSION == pyproject["project"]["version"]
+    assert ENGINE_VERSION in READABLE_ENGINE_VERSIONS
 
 
 def test_archive_written_by_0_4_0_still_restores(tmp_path):

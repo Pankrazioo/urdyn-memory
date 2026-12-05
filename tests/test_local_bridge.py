@@ -76,7 +76,8 @@ def test_foreign_id_and_read_only_grant(lab,tmp_path):
     b=Broker(replace(lab[1],operations=frozenset({'read','context'})),tmp_path/'read.sock')
     try:
         assert call(b,'memory_write',statement())['isError']
-        assert call(b,'memory_read',dict(memory_id='f'*32))['content'][0]['text']=='{"error":"operation_refused"}'
+        foreign=json.loads(call(b,'memory_read',dict(memory_id='f'*32))['content'][0]['text'])
+        assert foreign=={'error':'not_found','field':'memory_id','hint':'no current memory of this project has this id; search again'}
         assert {t['name'] for t in b.tools()}=={'memory_read','memory_context'}
         b.revoked.set()
         response,_=b.rpc(dict(jsonrpc='2.0',id=4,method='tools/list'),True)

@@ -12,7 +12,22 @@ from urdyn._lifecycle import lifecycle
 
 RECIPE = 'operational-canonical-cues-v1'
 ROLES = {'decision','rationale','experiment','result','constraint','error','correction','task','goal','component'}
-RELATIONS = {'motivated_by','result_of','corrects','depends_on','related_to'}
+RELATIONS = {'motivated_by','result_of','corrects','completes','depends_on','related_to'}
+# A current record that corrects or completes another keeps the other's text
+# and author intact; readers see who replaced it instead of a second truth.
+SUPERSEDING = {'corrects': 'corrected_by', 'completes': 'completed_by'}
+
+
+def superseded_marks(records):
+    """{target: {'corrected_by'|'completed_by': [{memory_id, author}]}} among `records` ({mid: record})."""
+    marks = {}
+    for mid, record in records.items():
+        for rel in record['organization'].get('relations', ()):
+            field = SUPERSEDING.get(rel['kind'])
+            if field and rel['target'] in records and rel['target'] != mid:
+                marks.setdefault(rel['target'], {}).setdefault(field, []).append(
+                    dict(memory_id=mid, author=record['proposer']))
+    return marks
 
 
 def sha(value):
@@ -394,6 +409,10 @@ def project_context(board,principal,brain,owner,scope,project,api,*,task='',budg
                 if other not in selected:
                     selected.add(other);frontier.append(other)
         if frontier:complete=False
+        marks=superseded_marks({mid:record for mid,(_,record) in mapped.items()})
+        for target in [mid for mid in selected if mid in marks]:
+            # what replaced a selected record is delivered with it
+            selected|={m['memory_id'] for ms in marks[target].values() for m in ms}
         current={mid:pair for mid,pair in mapped.items()}
         conflicts=api._conflict_map(handle,set(current));items=[];excluded=0
         for mid in sorted(selected):
@@ -417,7 +436,7 @@ def project_context(board,principal,brain,owner,scope,project,api,*,task='',budg
                       conditions=record['conditions'],unresolved_conditions=conditions,support_issues=issues,
                       conflicts_with=sorted(conflicts.get(mid,())),relation_incomplete=mid in missing,
                       applicability='not_established' if conditions or issues or mid in missing else 'conditions_established_not_truth',
-                      canonical_sha256=sha(memory.content))
+                      canonical_sha256=sha(memory.content),**marks.get(mid,{}))
             if context_format == 'full':
                 item['cue_spans'] = projection(memory,record)['spans']
             items.append(item)
@@ -562,8 +581,9 @@ def project_overview(board, principal, brain, owner, scope, project, api, *, bud
     """Map of a project for an agent starting a session: a map, not an answer.
 
     Areas come from Motherboard entities (or declared entity names without a
-    profile), each with its size and latest record; plus open tasks, recent
-    decisions and results. Records are read through the same authorized
+    profile), each with its size and latest record; plus the rules and
+    corrections in force, open tasks, recent decisions and results. Records
+    corrected or completed by another current record are not listed. Records are read through the same authorized
     project pool as project_context; experience keeps its own gate and is
     not listed.
     """
@@ -580,10 +600,13 @@ def project_overview(board, principal, brain, owner, scope, project, api, *, bud
     with lifecycle(handle.path):
         mapped, _, state, complete = candidates(api, handle, binding, project, '', scan_limit, 'integrated_value')
     pool = {mid: record for mid, (_, record) in mapped.items() if record['category'] != 'experience'}
+    recorded = {mid: memory.recorded_at.isoformat() for mid, (memory, _) in mapped.items()}
+    replaced = set(superseded_marks(pool))
     profile = getattr(board, 'profile', None)
 
     def when(mid):
-        return pool[mid]['organization'].get('event_time') or ''
+        # declared event time first, then recording time: never the random id
+        return (pool[mid]['organization'].get('event_time') or '', recorded.get(mid, ''))
 
     def brief(mid, limit=180):
         record = pool[mid]
@@ -621,7 +644,9 @@ def project_overview(board, principal, brain, owner, scope, project, api, *, bud
     def latest(ids, count):
         return sorted(ids, key=lambda mid: (when(mid), mid), reverse=True)[:count]
 
-    by_role = lambda role: [mid for mid, r in pool.items() if r['organization']['role'] == role]
+    # Corrected or completed records stay readable through memory_search, but a
+    # map of what is current does not list them.
+    by_role = lambda role: [mid for mid, r in pool.items() if r['organization']['role'] == role and mid not in replaced]
     tasks = [mid for mid in by_role('task') if pool[mid]['organization'].get('status') != 'completed']
     result = dict(contract_version='urdyn-project-overview-experimental-v1', brain_id=handle.urdyn_id,
                   project=project, memories=len(pool), roles=dict(sorted(roles.items())),
@@ -635,9 +660,11 @@ def project_overview(board, principal, brain, owner, scope, project, api, *, bud
         result['brain'] = dict(label=registered.get('label'),
                                host=profile.name(registered['host']) if registered.get('host') else None)
     sections = dict(
-        areas=[dict(name=a['name'], kind=a['kind'], memories=len(a['ids']), latest=brief(latest(a['ids'], 1)[0]),
+        areas=[dict(name=a['name'], kind=a['kind'], memories=len(a['ids']),
+                    latest=brief(latest([m for m in a['ids'] if m not in replaced] or a['ids'], 1)[0]),
                     **(dict(also_called=profile.aliases(key)) if profile is not None and profile.aliases(key) else {}))
                for key, a in ranked],
+        rules=[brief(mid) for mid in latest(by_role('constraint') + by_role('correction'), OVERVIEW_ITEMS)],
         open_tasks=[brief(mid) for mid in latest(tasks, OVERVIEW_ITEMS)],
         recent_decisions=[brief(mid) for mid in latest(by_role('decision'), OVERVIEW_ITEMS)],
         recent_results=[brief(mid) for mid in latest(by_role('result'), OVERVIEW_ITEMS)])

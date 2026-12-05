@@ -146,6 +146,10 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("documents", help="Inspect and resolve document passages (versioned JSON)", add_help=False)
     subparsers.add_parser("motherboard", help="Create and maintain the user/organization Motherboard profile", add_help=False)
     subparsers.add_parser("mcp", help="Serve this Brain to an AI client over MCP (stdio)", add_help=False)
+    subparsers.add_parser("connect", help="Register this Brain with an AI client (shows the change first)", add_help=False)
+    subparsers.add_parser("disconnect", help="Remove Urdyn from an AI client's configuration", add_help=False)
+    subparsers.add_parser("link", help="Choose the Brain a working folder uses", add_help=False)
+    subparsers.add_parser("unlink", help="Remove a folder's Brain link", add_help=False)
 
     init_parser = subparsers.add_parser(
         "init", help="Create a Brain in an empty or new directory, or re-open the existing one (use create in a non-empty project)"
@@ -401,6 +405,11 @@ def main(argv: list[str] | None = None) -> int:
     if effective_argv and effective_argv[0] == "mcp":
         from .system.bridge_stdio import main as mcp_main
         return mcp_main(effective_argv[1:])
+    if effective_argv and effective_argv[0] in {"connect", "disconnect", "hook", "link", "unlink"}:
+        from .system import connect, folders
+        entry = {"connect": connect.main, "disconnect": connect.disconnect_main, "hook": connect.hook_main,
+                 "link": folders.main, "unlink": folders.unlink_main}
+        return entry[effective_argv[0]](effective_argv[1:])
     if effective_argv and effective_argv[0] == "documents":
         from ._document_cli import main as document_main
         return document_main(effective_argv[1:])
