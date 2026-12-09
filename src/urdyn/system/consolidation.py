@@ -278,9 +278,9 @@ LEAN_SEMANTIC_FLOOR = min(LEAN_SEMANTIC_FLOORS.values())  # requested; each fami
 
 def lean_floor(diagnostic):
     """The lean floor of the family that encoded this Brain's token index."""
-    from urdyn._semantic import GEMMA_MODEL_REPO
+    from urdyn._semantic import is_gemma_model
     model = (diagnostic or {}).get('encoder_model') or ''
-    return LEAN_SEMANTIC_FLOORS['embeddinggemma' if model.startswith(GEMMA_MODEL_REPO + '@') else 'minilm']
+    return LEAN_SEMANTIC_FLOORS['embeddinggemma' if is_gemma_model(model) else 'minilm']
 LEAN_FIELDS = ('memory_id', 'role', 'status', 'value', 'entities', 'event_time', 'epistemic_state',
                'importance', 'applicability', 'unresolved_conditions', 'support_issues', 'conflicts_with',
                'relation_incomplete', 'supersedes')

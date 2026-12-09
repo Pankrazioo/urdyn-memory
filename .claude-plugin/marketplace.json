@@ -1,0 +1,15 @@
+{
+  "name": "urdyn-memory",
+  "description": "Urdyn: local-first memory for AI agents",
+  "owner": {
+    "name": "Leonardo Panconi",
+    "url": "https://github.com/Pankrazioo"
+  },
+  "plugins": [
+    {
+      "name": "urdyn",
+      "source": "./plugins/urdyn",
+      "description": "Every session reads and writes the Urdyn Brain of its folder, and starts with a short brief of it."
+    }
+  ]
+}

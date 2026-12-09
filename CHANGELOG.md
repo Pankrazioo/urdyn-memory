@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.6.0 — unreleased
+
+Urdyn in every AI: ChatGPT and Claude on the web, desktop and phone reach a Brain through a server
+that makes them sign in, Claude Code installs Urdyn as a plugin, and more agents connect with one
+command.
+
+### Remote apps
+
+- `urdyn serve` serves Brains over MCP Streamable HTTP, one endpoint per Brain
+  (`PUBLIC-URL/NAME/mcp`), behind an OAuth 2.1 sign-in: protected resource metadata (RFC 9728),
+  authorization server metadata (RFC 8414), client ID metadata documents and dynamic client
+  registration (RFC 7591), the authorization code flow with PKCE S256 only, tokens bound to one Brain
+  by `resource` (RFC 8707), `iss` in every authorization response (RFC 9207) and revocation
+  (RFC 7009). The owner approves each app on a page that asks for the Urdyn password
+  (`urdyn serve password`), and can approve it read-only. Access tokens last an hour; refresh tokens
+  are replaced at each use and a replaced one presented again closes the connection. Only token hashes
+  are stored. The server listens on 127.0.0.1; a tunnel or reverse proxy gives it its HTTPS address.
+- `urdyn serve list`, `urdyn serve revoke ID` and `urdyn serve token NAME --brain NAME`: see and close
+  connections, and create fixed bearer tokens for clients that send a header.
+- Memories an app writes are signed with its name (`chatgpt`, `claude`) and belong to the same project
+  as the local agents' memories.
+- Checked with the official MCP Python SDK 2.3 client: 29 of 29 checks (sign-in discovered from the
+  401 challenge, registration, approval, PKCE, refresh, static token, both handshakes). Not yet
+  checked against the ChatGPT and Claude apps themselves. See `docs/remote.md`.
+
+### Agents
+
+- Every tool has a title and behaviour hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+  `openWorldHint`), which apps use to decide when to ask the user before a call.
+- Claude Code plugin and marketplace in the repository (`/plugin marketplace add
+  Pankrazioo/urdyn-memory`, then `/plugin install urdyn@urdyn-memory`): the MCP server, the
+  session-start brief and a skill on when to search and when to save.
+- `urdyn connect gemini` (Gemini CLI) and `urdyn connect opencode`. `docs/integrations.md` covers each
+  client, Hermes Agent and OpenClaw included.
+
+### Package
+
+- The project links on PyPI point to the GitHub repository `Pankrazioo/urdyn-memory`.
+- The command is also installed as `urdyn-memory`, the package name, so `uvx urdyn-memory mcp`
+  works; `server.json` describes the MCP server for the MCP Registry, and `llms.txt` links
+  work outside the repository.
+
+### Faster EmbeddingGemma
+
+- New EmbeddingGemma indexes use the same weights in a file that runs in int8 on the CPU
+  (`Pankrazio/embeddinggemma-300m-int8-mobile`, pinned revision and SHA-256). On a 2-thread CPU
+  without AVX: peak memory 1,496 -> 752 MiB, one query 445 -> 114 ms, encoding 223 -> 143 ms per
+  text; the work Brain delivers the same 123 of 140 key records. See `docs/semantic-models.md`.
+- Brains indexed with the original file keep working with it; `urdyn semantic setup` rebuilds them
+  with the new one, and now also encodes again the windows of the records agents wrote through
+  `urdyn mcp` or `urdyn serve`: search ignores windows of another model, so before this they were
+  no longer found by meaning after a model change.
+- ONNX Runtime telemetry is switched off before any session is created.
+
 ## 0.5.1 — 2026-12-05
 
 Agents and backups, after testing Claude Code, Codex and Antigravity CLI working on one project

@@ -51,6 +51,72 @@ class StdioBroker(Broker):
         self.agent_view = not diagnostics
 
 
+MAINTENANCE_AGENT = 'urdyn-maintenance'
+
+
+def refresh_token_windows(brain):
+    """Encode again the token windows of the records agents wrote, after a model change.
+
+    `urdyn mcp` and `urdyn serve` keep, outside the project, windows of every record
+    an agent writes, encoded with the Brain's semantic model. Search ignores windows
+    of another model, so after `urdyn semantic setup` changes the model they must be
+    encoded again; windows already current are left as they are. Only derived data
+    is written. Returns counts; nothing happens for a Brain never served to an agent.
+    """
+    import hashlib
+    import json
+    import sqlite3
+    from . import AccessDenied
+    from .token_index import RECIPE, VALUE_RECIPE
+    counts = dict(rebuilt=0, current=0, failed=0)
+    path = state_dir(brain.urdyn_id) / ('neural-' + hashlib.sha256(brain.urdyn_id.encode()).hexdigest() + '.sqlite')
+    if not path.is_file():
+        return counts
+    tables = {'token_origins': RECIPE, 'token_origins_value_v1': VALUE_RECIPE}
+    work = {}  # project -> [(recipe, origin)]
+    from contextlib import closing
+    with closing(sqlite3.connect(f'file:{path}?mode=ro', uri=True)) as db:
+        present = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table, recipe in tables.items():
+            if table not in present:
+                continue
+            for (raw,) in db.execute(f'SELECT origin FROM {table} ORDER BY origin_id'):
+                origin = json.loads(raw)
+                project = None
+                if set(origin) == {'memory_id'}:
+                    memory = brain.get_memory(origin['memory_id'])
+                    if memory is None:
+                        continue  # superseded or removed: search no longer uses it
+                    try:
+                        record = json.loads(memory.content)
+                    except ValueError:
+                        record = None
+                    scope = record.get('scope') if isinstance(record, dict) else None
+                    if isinstance(scope, str) and scope.startswith('project:'):
+                        project = scope[len('project:'):]
+                work.setdefault(project, []).append((recipe, origin))
+    for project, items in work.items():
+        broker = StdioBroker(grant_for(brain, project=project, agent=MAINTENANCE_AGENT))
+        try:
+            for recipe, origin in items:
+                service = broker.board.semantic_engine.project_token_index(
+                    broker.board, broker.operational, value_windows=recipe == VALUE_RECIPE)
+                try:
+                    receipt = service.prepare(broker.grant.principal, 'bound', origin)
+                except (AccessDenied, KeyError, ValueError, OSError, sqlite3.DatabaseError):
+                    counts['failed'] += 1
+                    continue
+                if receipt['state'] != 'ready':
+                    counts['failed'] += 1
+                elif receipt.get('reused'):
+                    counts['current'] += 1
+                else:
+                    counts['rebuilt'] += 1
+        finally:
+            broker.close()
+    return counts
+
+
 def serve(broker, stdin, stdout):
     initialized = False
     while True:

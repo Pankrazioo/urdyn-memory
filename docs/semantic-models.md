@@ -8,7 +8,33 @@ Brain falls back to lexical/FTS retrieval until `urdyn semantic setup`).
 | Family | Artifact | Size | Vectors | Licence |
 |---|---|---|---|---|
 | MiniLM (`paraphrase-multilingual-MiniLM-L12-v2`) | official ONNX, quantized per CPU | ~120 MB | 384 | Apache-2.0 |
-| EmbeddingGemma-300m | `onnx-community/embeddinggemma-300m-ONNX` int8, pinned revision and digests | ~330 MB | 768 | Gemma Terms of Use |
+| EmbeddingGemma-300m | `Pankrazio/embeddinggemma-300m-int8-mobile` int8, pinned revision and digest | ~300 MB | 768 | Gemma Terms of Use |
+
+## The EmbeddingGemma file
+
+The weights are Google's EmbeddingGemma, not retrained. The file is the
+onnx-community int8 export (`onnx-community/embeddinggemma-300m-ONNX`)
+rewritten so that ONNX Runtime runs it in int8 on the CPU: token rows are
+gathered from the int8 vocabulary table before they are dequantized, and the
+weight matrices run as `MatMulInteger`. The original file stores weight-only
+`DequantizeLinear` pairs that CPU kernels do not fuse, so every inference
+expanded all weights, the 262,144 x 768 vocabulary table included, back to
+float32. Measured on a 2-thread x86-64 CPU without AVX:
+
+| | original file | current file |
+|---|---|---|
+| Peak memory, one query | 1,496 MiB | 752 MiB |
+| One query | 445 ms | 114 ms |
+| Encoding, per stored text | 223 ms | 143 ms |
+| Key records on the work Brain (of 140) | 123 | 123 (the same records) |
+
+The model card, the conversion script and the licence notice are in that
+Hugging Face repository. Vectors differ slightly from the original file (dynamic
+activation quantization), so the two are never mixed in one index.
+
+Indexes built by Urdyn 0.5.1 or earlier with the original file keep working
+and are read with that file. `urdyn semantic setup` rebuilds such a Brain
+with the current file.
 
 ## Which family a new index uses
 

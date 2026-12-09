@@ -136,7 +136,11 @@
     ],
     [
       "tests.test_semantic_families",
-      "test_real_gemma_finds_the_restaurant_for_a_dialect_question"
+      "test_real_gemma_finds_the_restaurant_for_a_dialect_question[model_int8.onnx]"
+    ],
+    [
+      "tests.test_semantic_families",
+      "test_real_gemma_finds_the_restaurant_for_a_dialect_question[onnx/model_quantized.onnx]"
     ],
     [
       "tests.test_semantic_real_model",

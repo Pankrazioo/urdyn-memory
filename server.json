@@ -1,0 +1,34 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Pankrazioo/urdyn-memory",
+  "title": "Urdyn",
+  "description": "Local-first memory for AI agents: each session reads and writes the Urdyn Brain of its folder.",
+  "websiteUrl": "https://github.com/Pankrazioo/urdyn-memory",
+  "repository": {
+    "url": "https://github.com/Pankrazioo/urdyn-memory",
+    "source": "github"
+  },
+  "version": "0.6.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "urdyn-memory",
+      "version": "0.6.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "positional",
+          "value": "--optional"
+        }
+      ]
+    }
+  ]
+}

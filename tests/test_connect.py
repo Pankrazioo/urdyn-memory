@@ -113,6 +113,27 @@ def test_json_clients_keep_other_servers(home, brain):
     assert json.loads(path.read_text())['mcpServers'] == {'files': {'command': 'x'}}
 
 
+def test_gemini_cli_settings_keep_everything_else(home, brain):
+    path = home / '.gemini' / 'settings.json'
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({'theme': 'GitHub', 'mcpServers': {'files': {'command': 'x'}}}))
+    assert run('gemini', '--apply') == 0
+    data = json.loads(path.read_text())
+    assert data['theme'] == 'GitHub' and data['mcpServers']['files'] == {'command': 'x'}
+    assert data['mcpServers']['urdyn'] == {'command': URDYN, 'args': ['mcp', '--optional', '--agent', 'gemini']}
+    assert run('--remove', 'gemini', '--apply') == 0
+    assert json.loads(path.read_text())['mcpServers'] == {'files': {'command': 'x'}}
+
+
+def test_opencode_is_registered_with_its_own_command(home):
+    changes, commands, notes = connect.plan('opencode', urdyn=URDYN)
+    assert changes == []
+    assert commands == [['opencode', 'mcp', 'add', 'urdyn', '--global', '--', URDYN,
+                         'mcp', '--optional', '--agent', 'opencode']]
+    changes, commands, notes = connect.plan('opencode', remove=True)
+    assert changes == [] and commands == [] and any('opencode.json' in note for note in notes)
+
+
 def test_invalid_json_is_never_overwritten(home, brain):
     path = home / '.cursor' / 'mcp.json'
     path.parent.mkdir()

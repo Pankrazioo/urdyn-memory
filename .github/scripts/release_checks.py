@@ -120,12 +120,12 @@ def check_report(report: Path, expected_path: Path):
                     for suite in root.iter("testsuite")), "The suite contains collection errors")
     skipped = [case for case in cases if case.find("skipped") is not None]
     actual = sorted([case.get("classname"), case.get("name")] for case in skipped)
-    require(len(actual) == 60 and actual == expected["skipped_tests"], "Unexpected or missing ONNX skips")
+    require(actual == expected["skipped_tests"], "Unexpected or missing ONNX skips")
     require(all(case.find("skipped").get("message") == expected["reason"] for case in skipped),
             "A skipped test has an unexpected reason")
     passed = len(cases) - len(skipped)
     require(passed >= expected["minimum_passed"], "The public suite is incomplete")
-    print(f"{passed} passed; 60 expected real-ONNX tests NOT executed; no other skips.")
+    print(f"{passed} passed; {len(actual)} expected real-ONNX tests NOT executed; no other skips.")
 
 
 def smoke(directory: Path):

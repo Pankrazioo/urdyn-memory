@@ -118,8 +118,10 @@ CLIENTS = {
     'antigravity': dict(label='Antigravity CLI (agy)', hooks=False),
     'cursor': dict(label='Cursor', hooks=False),
     'claude-desktop': dict(label='Claude Desktop', hooks=False),
+    'gemini': dict(label='Gemini CLI', hooks=False),
+    'opencode': dict(label='OpenCode', hooks=False),
 }
-ALIASES = {'claude': 'claude-code', 'agy': 'antigravity'}
+ALIASES = {'claude': 'claude-code', 'agy': 'antigravity', 'gemini-cli': 'gemini'}
 
 
 def urdyn_command():
@@ -332,6 +334,7 @@ def _config_path(client):
     return {'codex': _codex_home() / 'config.toml',
             'antigravity': _home() / '.gemini' / 'config' / 'mcp_config.json',
             'cursor': _home() / '.cursor' / 'mcp.json',
+            'gemini': _home() / '.gemini' / 'settings.json',
             'claude-desktop': _desktop_config()}.get(client)
 
 
@@ -382,6 +385,15 @@ def plan(client, *, brain=None, agent=None, project=None, read_only=False, hooks
     elif client == 'claude-desktop':
         changes.append(mcp_servers_json(_config_path(client), entry))
         notes.append('Restart Claude Desktop to load the change.')
+    elif client == 'gemini':
+        changes.append(mcp_servers_json(_config_path(client), entry))
+    elif client == 'opencode':
+        # OpenCode's own command writes its global configuration (JSONC, which this module does not edit).
+        if remove:
+            notes.append('Remove the urdyn server from OpenCode: delete it under "mcp" in its global configuration '
+                         '(opencode.json), or disable it with /mcps.')
+        else:
+            commands.append(['opencode', 'mcp', 'add', SERVER, '--global', '--', urdyn, *entry['args']])
     if not remove and brain is None:
         notes.append('Connected for every folder: each session uses the Brain linked to its folder '
                      '(urdyn link FOLDER --brain DIR) or a Brain inside the project; elsewhere it gets no memory.')
@@ -419,7 +431,8 @@ def _run(command):
 def main(argv=None, *, remove=False):
     name = 'urdyn disconnect' if remove else 'urdyn connect'
     parser = argparse.ArgumentParser(prog=name, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('client', help='claude-code, codex, antigravity (agy), cursor or claude-desktop')
+    parser.add_argument('client', help='claude-code, codex, antigravity (agy), cursor, claude-desktop, gemini '
+                        '(Gemini CLI) or opencode')
     if not remove:
         parser.add_argument('--brain', type=Path, help='always use this Brain (default: the Brain of each '
                             "session's folder, see urdyn link)")

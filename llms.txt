@@ -4,21 +4,30 @@
 
 Urdyn stores project knowledge (decisions, root causes, verified lessons, evidence, conflicts) in a local, canonical, append-preserving store, independent of any particular AI model or provider. It distinguishes Evidence (what was observed) from Memory (what is believed), and compiles task-aware working context on demand rather than exposing an ever-growing dump. The base engine requires no LLM and no cloud service; semantic (embedding-based) retrieval is an optional, separately installed extra.
 
+## Install and connect
+
+- `pipx install "urdyn-memory[semantic]"`, then in a project folder `urdyn create dev` (or `general`) and `urdyn semantic setup`.
+- `urdyn connect claude-code --apply` (also `codex`, `cursor`, `claude-desktop`, `gemini`, `opencode`, `antigravity`): every session of that client gets the Brain of its folder over MCP.
+- Claude Code plugin: `/plugin marketplace add Pankrazioo/urdyn-memory`, then `/plugin install urdyn@urdyn-memory`.
+- Any MCP client: `urdyn mcp --brain /absolute/path --agent NAME` (stdio). ChatGPT and Claude apps: `urdyn serve` (HTTPS, OAuth sign-in).
+
 ## Documentation
 
-- [README](README.md): English overview, installation, and quick start.
-- [Italian README](README.it.md): Italian documentation, semantically equivalent to the English README.
-- [Getting started](docs/getting-started.md), [Python API](docs/python-api.md), [CLI](docs/cli.md).
-- [Integrating with AI agents](docs/agent-integration.md): a working loop, retrieval guarantees, untrusted content.
-- [MCP server](docs/mcp.md): `urdyn mcp --brain <path>` serves one Brain to any MCP client over stdio; [confined client](docs/confined-client.md) on Linux.
-- [Semantic models](docs/semantic-models.md): automatic choice between EmbeddingGemma-300m and multilingual MiniLM.
-- [Motherboard](docs/motherboard-context.md): the user's world (entities, aliases, links) outside every Brain, deciding which lexical matches count.
-- [Storage contract](docs/storage-contract.md), [search index](docs/search-index.md), [backup and recovery](docs/backup-and-recovery.md), [compatibility](docs/compatibility.md), [security and privacy](docs/security-and-privacy.md).
+- [README](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/README.md): English overview, installation, and quick start.
+- [Italian README](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/README.it.md): Italian documentation, semantically equivalent to the English README.
+- [Getting started](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/getting-started.md), [Python API](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/python-api.md), [CLI](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/cli.md).
+- [Integrating with AI agents](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/agent-integration.md): a working loop, retrieval guarantees, untrusted content.
+- [MCP server](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/mcp.md): `urdyn mcp --brain <path>` serves one Brain to any MCP client over stdio; [confined client](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/confined-client.md) on Linux.
+- [Remote apps](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/remote.md): `urdyn serve` gives ChatGPT and Claude (web, desktop, mobile) a Brain over HTTPS, behind an OAuth sign-in the owner approves.
+- [Each AI client](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/integrations.md): Claude Code plugin, Codex, Gemini CLI, OpenCode, Cursor, Claude Desktop, Hermes Agent, OpenClaw.
+- [Semantic models](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/semantic-models.md): automatic choice between EmbeddingGemma-300m and multilingual MiniLM.
+- [Motherboard](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/motherboard-context.md): the user's world (entities, aliases, links) outside every Brain, deciding which lexical matches count.
+- [Storage contract](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/storage-contract.md), [search index](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/search-index.md), [backup and recovery](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/backup-and-recovery.md), [compatibility](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/compatibility.md), [security and privacy](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/docs/security-and-privacy.md).
 
 ## Package
 
-- [Python source](src/urdyn/): the `urdyn` package (also installs a `urdyn` CLI).
-- [Tests](tests/): behavioral and regression tests.
+- [Python source](https://github.com/Pankrazioo/urdyn-memory/tree/main/src/urdyn): the `urdyn` package (also installs a `urdyn` CLI).
+- [Tests](https://github.com/Pankrazioo/urdyn-memory/tree/main/tests): behavioral and regression tests.
 
 ## Key concepts
 
@@ -35,4 +44,4 @@ Urdyn stores project knowledge (decisions, root causes, verified lessons, eviden
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/LICENSE).

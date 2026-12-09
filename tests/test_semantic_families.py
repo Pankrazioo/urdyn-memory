@@ -62,6 +62,53 @@ def test_an_index_is_routed_to_the_family_it_recorded_whatever_is_selected(monke
         assert semantic.artifact_for_index(meta(bogus)) is None
 
 
+def test_indexes_built_with_the_original_gemma_file_stay_readable_but_are_never_built_again(monkeypatch):
+    legacy = semantic.model_identity_for(semantic.ARTIFACT_GEMMA_LEGACY)
+    assert legacy == (f"{semantic.GEMMA_LEGACY_MODEL_REPO}@{semantic.GEMMA_LEGACY_MODEL_REVISION}"
+                      f"#{semantic.ARTIFACT_GEMMA_LEGACY}")
+    for selected in ("minilm", "embeddinggemma"):
+        monkeypatch.setenv(semantic.SEMANTIC_FAMILY_ENV, selected)
+        assert semantic.artifact_for_index(meta(legacy)) == semantic.ARTIFACT_GEMMA_LEGACY
+    monkeypatch.setenv(semantic.SEMANTIC_FAMILY_ENV, "embeddinggemma")
+    assert semantic.preferred_artifact() == semantic.ARTIFACT_GEMMA
+    assert semantic.GEMMA_LEGACY_FAMILY not in semantic.SEMANTIC_FAMILIES.values()
+    monkeypatch.setenv(semantic.SEMANTIC_FAMILY_ENV, "embeddinggemma-legacy")
+    with pytest.raises(semantic.SemanticUnavailable):
+        semantic.selected_family()
+    # The two files never stand in for each other: each artifact only under its own repository.
+    for bogus in (f"{semantic.GEMMA_LEGACY_MODEL_REPO}@{semantic.GEMMA_LEGACY_MODEL_REVISION}#{semantic.ARTIFACT_GEMMA}",
+                  f"{semantic.GEMMA_MODEL_REPO}@{semantic.GEMMA_MODEL_REVISION}#{semantic.ARTIFACT_GEMMA_LEGACY}"):
+        assert semantic.artifact_for_index(meta(bogus)) is None
+    # Same calibrated recipe (prompts, pooling, output), different pinned files.
+    assert semantic.family_recipe_tag(semantic.GEMMA_LEGACY_FAMILY) == semantic.family_recipe_tag(semantic.GEMMA_FAMILY)
+    assert semantic.GEMMA_FAMILY.data_files == () and semantic.GEMMA_LEGACY_FAMILY.data_files
+
+
+def test_both_gemma_files_get_the_gemma_lean_floor():
+    from urdyn.system.consolidation import LEAN_SEMANTIC_FLOORS, lean_floor
+
+    for artifact in (semantic.ARTIFACT_GEMMA, semantic.ARTIFACT_GEMMA_LEGACY):
+        model = semantic.model_identity_for(artifact)
+        assert semantic.is_gemma_model(model)
+        assert lean_floor({"encoder_model": model}) == LEAN_SEMANTIC_FLOORS["embeddinggemma"]
+    minilm = semantic.model_identity_for(semantic.ARTIFACT_PORTABLE)
+    assert not semantic.is_gemma_model(minilm)
+    assert lean_floor({"encoder_model": minilm}) == LEAN_SEMANTIC_FLOORS["minilm"]
+
+
+def test_runtime_telemetry_is_switched_off_where_the_runtime_offers_the_switch():
+    calls = []
+
+    class WithSwitch:
+        @staticmethod
+        def disable_telemetry_events():
+            calls.append("off")
+
+    semantic._disable_runtime_telemetry(WithSwitch)
+    semantic._disable_runtime_telemetry(object())  # an older build without the switch
+    assert calls == ["off"]
+
+
 def test_the_gemma_descriptor_names_prompts_output_and_a_different_vector_space():
     kwargs = dict(model_sha256="0" * 64, tokenizer_sha256="0" * 64, inputs=["attention_mask", "input_ids"])
     gemma = semantic._onnx_encoder_section(semantic.ARTIFACT_GEMMA, dimensions=768, **kwargs)
@@ -90,7 +137,7 @@ def test_a_gemma_load_failure_never_falls_back_to_minilm(monkeypatch):
         raise OSError("not cached")
 
     monkeypatch.setattr(semantic, "_build_encoder", refuse)
-    with pytest.raises(semantic.SemanticUnavailable, match="embeddinggemma-300m-ONNX"):
+    with pytest.raises(semantic.SemanticUnavailable, match="embeddinggemma-300m-int8-mobile"):
         semantic.load_model_for_setup()
     assert built == [semantic.ARTIFACT_GEMMA]
 
@@ -159,19 +206,20 @@ def test_colocated_files_are_links_in_one_directory(tmp_path):
     (hub / "model_quantized.onnx").symlink_to(blobs / "a" / "graph")
     (hub / "model_quantized.onnx_data").symlink_to(blobs / "b" / "weights")
     graph, data = semantic._colocated(str(hub / "model_quantized.onnx"),
-                                      [(str(hub / "model_quantized.onnx_data"), "d")], semantic.ARTIFACT_GEMMA)
+                                      [(str(hub / "model_quantized.onnx_data"), "d")], semantic.ARTIFACT_GEMMA_LEGACY)
     assert os.path.dirname(graph) == os.path.dirname(data[0][0])
     assert not os.path.islink(graph) and open(graph, "rb").read() == b"graph"
     assert open(data[0][0], "rb").read() == b"weights" and data[0][1] == "d"
     again, _ = semantic._colocated(str(hub / "model_quantized.onnx"),
-                                   [(str(hub / "model_quantized.onnx_data"), "d")], semantic.ARTIFACT_GEMMA)
+                                   [(str(hub / "model_quantized.onnx_data"), "d")], semantic.ARTIFACT_GEMMA_LEGACY)
     assert again == graph
 
 
-def _gemma_cached() -> bool:
+def _gemma_cached(artifact=semantic.ARTIFACT_GEMMA) -> bool:
+    family = semantic.family_of(artifact)
     try:
-        for name in (semantic.ARTIFACT_GEMMA, semantic.GEMMA_ARTIFACT_DATA, semantic.TOKENIZER_FILENAME):
-            semantic._family_file_path(semantic.GEMMA_FAMILY, name, local_files_only=True)
+        for name in (artifact, *(data for _, (data, _) in family.data_files), semantic.TOKENIZER_FILENAME):
+            semantic._family_file_path(family, name, local_files_only=True)
         import onnxruntime  # noqa: F401
         return True
     except Exception:
@@ -184,10 +232,14 @@ _REAL_MODEL_SKIP = (
 )
 
 
-@pytest.mark.skipif(not _gemma_cached(), reason=_REAL_MODEL_SKIP)
-def test_real_gemma_finds_the_restaurant_for_a_dialect_question(monkeypatch):
+@pytest.mark.parametrize("artifact", [
+    pytest.param(semantic.ARTIFACT_GEMMA, marks=pytest.mark.skipif(not _gemma_cached(), reason=_REAL_MODEL_SKIP)),
+    pytest.param(semantic.ARTIFACT_GEMMA_LEGACY,
+                 marks=pytest.mark.skipif(not _gemma_cached(semantic.ARTIFACT_GEMMA_LEGACY), reason=_REAL_MODEL_SKIP)),
+])
+def test_real_gemma_finds_the_restaurant_for_a_dialect_question(monkeypatch, artifact):
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    encoder = semantic.load_model_for_retrieval(semantic.ARTIFACT_GEMMA)
+    encoder = semantic.load_model_for_retrieval(artifact)
     assert semantic.representation_of(encoder).assurance == "core-verified"
     stored = semantic.embed(encoder, [
         "La trattoria è in Località Poggiolo, comune di Borgo Fittizio; telefono 000 1234567.",

@@ -2,9 +2,14 @@
 
 ## Local-first
 
-All data stays in the project's `.urdyn/` directory. The engine makes no network requests, with one explicit
-exception: `urdyn semantic setup` downloads the pinned embedding model from the Hugging Face Hub (once; afterwards
-retrieval runs offline). There is no telemetry.
+All data stays in the project's `.urdyn/` directory. The engine makes no network requests, with two explicit
+exceptions: `urdyn semantic setup` downloads the pinned embedding model from the Hugging Face Hub (once; afterwards
+retrieval runs offline), and `urdyn serve`, which you start yourself to give cloud apps such as ChatGPT and Claude a
+Brain. Nothing else listens on the network. There is no telemetry.
+
+`urdyn serve` listens on 127.0.0.1 and is reached through a tunnel or proxy you run; every app signs in with OAuth
+and is approved with your Urdyn password, and it may fetch an app's public client metadata document over HTTPS.
+What an approved app reads goes to its provider. See [remote.md](remote.md#security) for its protections and limits.
 
 ## What protects the data, and what does not
 

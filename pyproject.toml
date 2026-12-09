@@ -1,6 +1,6 @@
 [project]
 name = "urdyn-memory"
-version = "0.5.1"
+version = "0.6.0"
 description = "A standalone, local-first, persistent, model-independent memory engine"
 readme = "README.md"
 license = "Apache-2.0"
@@ -43,11 +43,12 @@ semantic-backend = ["numpy>=1.26"]
 
 [project.scripts]
 urdyn = "urdyn._cli:main"
+urdyn-memory = "urdyn._cli:main"  # the package name, for `uvx urdyn-memory`
 
 [project.urls]
-Homepage = "https://github.com/Pankrazio/urdyn-memory"
-Repository = "https://github.com/Pankrazio/urdyn-memory"
-Issues = "https://github.com/Pankrazio/urdyn-memory/issues"
+Homepage = "https://github.com/Pankrazioo/urdyn-memory"
+Repository = "https://github.com/Pankrazioo/urdyn-memory"
+Issues = "https://github.com/Pankrazioo/urdyn-memory/issues"
 
 [build-system]
 requires = ["uv_build>=0.11.24,<0.12.0"]

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "urdyn": {
+      "command": "urdyn",
+      "args": ["mcp", "--optional", "--agent", "claude-code"]
+    }
+  }
+}

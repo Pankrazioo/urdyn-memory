@@ -52,6 +52,18 @@ def test_tools_over_stdio_and_read_only(brain):
     assert 'memory_write' not in {t['name'] for t in read_only[2]['result']['tools']}
 
 
+def test_tools_carry_titles_and_behaviour_hints(brain):
+    """Clients ask the user before a tool that may change something; reads must say they do not."""
+    out = _session(StdioBroker(grant_for(brain)), INIT, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
+    tools = {t['name']: t for t in out[2]['result']['tools']}
+    for tool in tools.values():
+        assert tool['title'] and tool['annotations']['title'] == tool['title']
+        assert tool['annotations']['openWorldHint'] is False
+    assert all(tools[name]['annotations']['readOnlyHint'] is True for name in tools if name != 'memory_write')
+    write = tools['memory_write']['annotations']
+    assert (write['readOnlyHint'], write['destructiveHint'], write['idempotentHint']) == (False, False, True)
+
+
 def test_grant_is_bound_by_the_host(brain, tmp_path):
     grant = grant_for(brain, project='cucina')
     assert grant.project == 'cucina' and grant.scope == 'project:cucina'
@@ -156,3 +168,46 @@ def test_agent_view_keeps_what_document_read_needs(brain):
     assert passage['source_path'] == 'manuale.md' and 'venerdì' in passage['text']
     assert re.fullmatch('[0-9a-f]{32}#[0-9]+', passage['chunk_id'])
     assert 'reference' not in passage
+
+
+def test_model_change_rebuilds_agent_record_windows(brain, tmp_path, monkeypatch):
+    np = pytest.importorskip('numpy')
+    import sqlite3
+    import types
+    from urdyn.system.bridge_stdio import refresh_token_windows, state_dir
+    from urdyn.system.token_index import TokenIndex
+
+    class Encoding:
+        def __init__(self, offsets):
+            self.offsets, self.ids = offsets, [0] * (len(offsets) + 2)
+
+    class Words:
+        def encode(self, text):
+            return Encoding([(m.start(), m.end()) for m in re.finditer(r'\S+', text)])
+
+    semantic = types.SimpleNamespace(embed=lambda model, texts: np.array([[1., 0.] for _ in texts], dtype=np.float32))
+    codec = dict(provider='unit-test-only', model_id='old-model', normalization='unit', dimensions=2, limit=128,
+                 recipe='test', tokenizer_sha256='test')
+    current = [codec]
+    monkeypatch.setattr(TokenIndex, '_codec', lambda self, h: (semantic, None, Words(), dict(current[0])))
+
+    assert refresh_token_windows(brain) == dict(rebuilt=0, current=0, failed=0)
+    assert not state_dir(brain.urdyn_id).exists()  # never served: nothing created
+
+    write = lambda project, key: _session(StdioBroker(grant_for(brain, project=project)), INIT,
+                                          _call(2, 'memory_write', key=key, value='Il forno si accende alle cinque.',
+                                                role='decision', source='detto dal titolare'))[2]
+    for key in ('forno', 'apertura'):  # a project other than the folder name
+        receipt, error = write('negozio', key)
+        assert not error and receipt['memory_id']
+
+    def models():
+        path = next(state_dir(brain.urdyn_id).glob('neural-*.sqlite'))
+        with sqlite3.connect(path) as db:
+            return sorted(json.loads(c)['model_id'] for (c,) in db.execute('SELECT codec FROM token_origins_value_v1'))
+
+    assert models() == ['old-model', 'old-model']
+    current[0] = dict(codec, model_id='new-model')
+    assert refresh_token_windows(brain) == dict(rebuilt=2, current=0, failed=0)
+    assert models() == ['new-model', 'new-model']
+    assert refresh_token_windows(brain) == dict(rebuilt=0, current=2, failed=0)

@@ -2,7 +2,10 @@
 
 `urdyn mcp` serves one Brain to any client that speaks the Model Context
 Protocol over stdio: Claude Code, Claude Desktop, Codex, Cursor and others.
-The client starts the command; nothing listens on the network.
+The client starts the command; nothing listens on the network. Cloud apps (ChatGPT, Claude on the
+web, desktop and phone) cannot start a command on your computer: they use `urdyn serve`, described in
+[remote.md](remote.md). [integrations.md](integrations.md) lists every client, with the Claude Code
+plugin, Hermes Agent and OpenClaw.
 
 ```bash
 pip install "urdyn-memory[semantic]"
@@ -27,7 +30,8 @@ up from the folder, so a Brain inside the project needs no link. A folder with n
 memory tools and no brief. Links are kept in `~/.config/urdyn/folders.json`. To tie a client to one
 Brain everywhere instead, pass `--brain DIR`.
 
-Clients: `claude-code`, `codex`, `antigravity` (`agy`), `cursor`, `claude-desktop`. Without `--apply`
+Clients: `claude-code`, `codex`, `antigravity` (`agy`), `cursor`, `claude-desktop`, `gemini` (Gemini
+CLI, `~/.gemini/settings.json`) and `opencode` (through OpenCode's own `opencode mcp add`). Without `--apply`
 nothing changes: the command prints a diff of each file and the commands it would run. With `--apply`
 the previous version of each file is kept next to it (`<file>.urdyn-backup`); only Urdyn's entries
 are written or removed. Options: `--agent NAME` (default: the name already configured, else the

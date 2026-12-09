@@ -146,6 +146,8 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("documents", help="Inspect and resolve document passages (versioned JSON)", add_help=False)
     subparsers.add_parser("motherboard", help="Create and maintain the user/organization Motherboard profile", add_help=False)
     subparsers.add_parser("mcp", help="Serve this Brain to an AI client over MCP (stdio)", add_help=False)
+    subparsers.add_parser("serve", help="Serve Brains to remote AI apps (ChatGPT, Claude) over MCP with sign-in",
+                          add_help=False)
     subparsers.add_parser("connect", help="Register this Brain with an AI client (shows the change first)", add_help=False)
     subparsers.add_parser("disconnect", help="Remove Urdyn from an AI client's configuration", add_help=False)
     subparsers.add_parser("link", help="Choose the Brain a working folder uses", add_help=False)
@@ -405,6 +407,9 @@ def main(argv: list[str] | None = None) -> int:
     if effective_argv and effective_argv[0] == "mcp":
         from .system.bridge_stdio import main as mcp_main
         return mcp_main(effective_argv[1:])
+    if effective_argv and effective_argv[0] == "serve":
+        from .system.serve import main as serve_main
+        return serve_main(effective_argv[1:])
     if effective_argv and effective_argv[0] in {"connect", "disconnect", "hook", "link", "unlink"}:
         from .system import connect, folders
         entry = {"connect": connect.main, "disconnect": connect.disconnect_main, "hook": connect.hook_main,
@@ -864,6 +869,17 @@ def main(argv: list[str] | None = None) -> int:
                     f"{result.skill_count} skills, {result.source_evidence_count} project evidence"
                 )
                 print("Semantic index ready.")
+                # Agent records keep token windows encoded with the model;
+                # after a model change they are encoded again here.
+                from .system.bridge_stdio import refresh_token_windows
+
+                try:
+                    windows = refresh_token_windows(cx)
+                except Exception as exc:  # derived data: the index above is ready either way
+                    print(f"Agent record windows: not rebuilt ({type(exc).__name__}); run 'urdyn semantic setup' again.")
+                else:
+                    if windows["rebuilt"] or windows["failed"]:
+                        print(f"Agent record windows: {windows['rebuilt']} rebuilt, {windows['failed']} not rebuilt.")
                 return 0
             parser.error(f"unknown semantic command {args.semantic_command!r}")
             return 2

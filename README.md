@@ -1,5 +1,7 @@
 # 🧠 Urdyn
 
+<!-- mcp-name: io.github.Pankrazioo/urdyn-memory -->
+
 > **Models are replaceable. Memory should remain portable.**
 
 Urdyn is a local-first, private-by-default memory engine for projects, people, and AI agents. It keeps durable decisions, evidence, attempts, lessons, and project context in `.urdyn/`, independently of any model or provider.
@@ -85,9 +87,20 @@ urdyn link ~/work/my-project --brain ~/brains/my-project   # optional: a Brain k
 
 Connect each client once: every session then uses the Brain of its folder (a Brain inside the project, or the one
 linked with `urdyn link`); other folders get no memory. `urdyn connect` knows Claude Code, Codex, Antigravity CLI,
-Cursor and Claude Desktop, and `urdyn disconnect` reverses it. For Claude Code and Codex it also adds a session hook:
-each new session starts with a short brief of the Brain (rules in force, open tasks, recent decisions). Any other
-client runs `urdyn mcp --brain /absolute/path/my-project`.
+Cursor, Claude Desktop, Gemini CLI and OpenCode, and `urdyn disconnect` reverses it. For Claude Code and Codex it also
+adds a session hook: each new session starts with a short brief of the Brain (rules in force, open tasks, recent
+decisions). Any other client runs `urdyn mcp --brain /absolute/path/my-project`.
+
+Claude Code can also install Urdyn as a plugin (server, session brief and a skill on when to search and save):
+
+```text
+/plugin marketplace add Pankrazioo/urdyn-memory
+/plugin install urdyn@urdyn-memory
+```
+
+ChatGPT and Claude on the web, desktop and phone reach a Brain through `urdyn serve`, an MCP server over HTTPS
+that makes every app sign in, with your approval, before it reads or writes: see [docs/remote.md](docs/remote.md).
+[docs/integrations.md](docs/integrations.md) covers each client, including Hermes Agent and OpenClaw.
 
 The agent then searches records, your own memories and the project's documents in one budgeted packet, reads more
 of a document around a passage, and writes attributed, unverified memories of its own. See [docs/mcp.md](docs/mcp.md)
@@ -235,7 +248,7 @@ brain.semantic_setup()                     # rebuilds the derived index
 
 ## 🛠 Current scope and limitations
 
-Urdyn is alpha software (release 0.5.1). It does not currently include:
+Urdyn is alpha software (release 0.6.0). It does not currently include:
 
 - cloud sync;
 - a GUI or desktop application;
@@ -255,7 +268,7 @@ backup.create_backup("my-brain", "my-brain-backup.zip")
 backup.restore_backup("my-brain", "my-brain-backup.zip")
 ```
 
-A backup holds the Brain's canonical files under `.urdyn/` and nothing else: project files are never archived. A Brain directory (only `.urdyn/` and `.gitignore`) is restored as a whole directory; a Brain inside a project has only its `.urdyn/` replaced, and project files are never moved, read or rewritten. In both cases the previous Brain is kept next to the directory (`.<name>.rollback`) until you remove it. The semantic index and the dev watcher's settings are not archived (rebuild the index with `urdyn semantic setup`); a running watcher must be stopped first (`urdyn watch stop`). Archives record the engine version that wrote them; 0.5.1 restores archives written by 0.4.0, 0.5.0 and 0.5.1.
+A backup holds the Brain's canonical files under `.urdyn/` and nothing else: project files are never archived. A Brain directory (only `.urdyn/` and `.gitignore`) is restored as a whole directory; a Brain inside a project has only its `.urdyn/` replaced, and project files are never moved, read or rewritten. In both cases the previous Brain is kept next to the directory (`.<name>.rollback`) until you remove it. The semantic index and the dev watcher's settings are not archived (rebuild the index with `urdyn semantic setup`); a running watcher must be stopped first (`urdyn watch stop`). Archives record the engine version that wrote them; 0.6.0 restores archives written by 0.4.0, 0.5.0, 0.5.1 and 0.6.0.
 
 Restore is staged and atomic, keeps the previous Brain, and refuses an archive of a different Brain. Brains written by Urdyn 0.1.0–0.4.0 open unchanged; development-era Cortex stores are refused, never migrated implicitly. The full-text index can be checked and rebuilt explicitly with `urdyn search-index status|rebuild`, which also recovers a damaged index with a safety copy. See [backup and recovery](docs/backup-and-recovery.md), [search index](docs/search-index.md) and [compatibility](docs/compatibility.md).
 

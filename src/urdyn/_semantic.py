@@ -238,20 +238,40 @@ MINILM_ARTIFACTS = frozenset({ARTIFACT_PORTABLE, ARTIFACT_X86_64, ARTIFACT_ARM64
 # Differences the encoder must honour: asymmetric task prompts (queries and
 # stored texts are prefixed differently; one shared prefix measured 0.850
 # vs 0.871 recall@8), pooling + projection INSIDE the graph (output
-# `sentence_embedding`, 768 wide), weights in an external `.onnx_data` file
-# (hashed together with the graph), and a 512-token window. MiniLM's
+# `sentence_embedding`, 768 wide), and a 512-token window. MiniLM's
 # descriptor, identity strings and fingerprints are untouched by this.
+#
+# The artifact is the onnx-community int8 export rewritten so that ONNX
+# Runtime runs its matrix products in int8 (`MatMulInteger`) and gathers
+# token rows from the int8 vocabulary table before dequantizing them. The
+# original file stores weight-only `DequantizeLinear -> MatMul/Gather`
+# pairs that CPU kernels do not fuse, so every inference re-expanded all
+# weights, the 262144 x 768 vocabulary table included, to float32.
+# Measured on a 2-thread x86-64 CPU without AVX: peak memory 1496 -> 752
+# MiB, one query 445 -> 114 ms, batch encoding 235 -> 145 ms per text; on
+# the work Brain both files deliver the same 123 of 140 key records. The
+# weights were not retrained; vectors differ from the original file by
+# dynamic activation quantization (cosine >= 0.972 on reference texts), so
+# an index built with one file is never queried with the other.
+#
+# Indexes built by earlier versions with the original file stay readable
+# through GEMMA_LEGACY_FAMILY (read-only: new and rebuilt indexes use the
+# current artifact).
 #
 # Licence: EmbeddingGemma is provided under and subject to the Gemma Terms
 # of Use (ai.google.dev/gemma/terms). Urdyn does not ship the weights; setup
 # downloads them only when this family is selected.
 
-GEMMA_MODEL_REPO = "onnx-community/embeddinggemma-300m-ONNX"
-GEMMA_MODEL_REVISION = "5090578d9565bb06545b4552f76e6bc2c93e4a66"
-ARTIFACT_GEMMA = "onnx/model_quantized.onnx"
-GEMMA_ARTIFACT_SHA256 = "172efde319fe1542dc41f31be6154910b05b78f7a861c265c4600eec906bd6d8"
-GEMMA_ARTIFACT_DATA = "onnx/model_quantized.onnx_data"
-GEMMA_ARTIFACT_DATA_SHA256 = "705626e28e4c23c82ade34566b4197d97f534c12275fa406dfb71e9937d388c0"
+GEMMA_MODEL_REPO = "Pankrazio/embeddinggemma-300m-int8-mobile"
+GEMMA_MODEL_REVISION = "0fc68d424cd579aa32463f86706a86e8b8ebed23"
+ARTIFACT_GEMMA = "model_int8.onnx"
+GEMMA_ARTIFACT_SHA256 = "b2d2198bd3d33d280ca61b42c8daa26573289586605cf02543af614e85400726"
+GEMMA_LEGACY_MODEL_REPO = "onnx-community/embeddinggemma-300m-ONNX"
+GEMMA_LEGACY_MODEL_REVISION = "5090578d9565bb06545b4552f76e6bc2c93e4a66"
+ARTIFACT_GEMMA_LEGACY = "onnx/model_quantized.onnx"
+GEMMA_LEGACY_ARTIFACT_SHA256 = "172efde319fe1542dc41f31be6154910b05b78f7a861c265c4600eec906bd6d8"
+GEMMA_LEGACY_ARTIFACT_DATA = "onnx/model_quantized.onnx_data"
+GEMMA_LEGACY_ARTIFACT_DATA_SHA256 = "705626e28e4c23c82ade34566b4197d97f534c12275fa406dfb71e9937d388c0"
 GEMMA_TOKENIZER_SHA256 = "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47"
 GEMMA_PROMPTS = (("query", "task: search result | query: "), ("document", "title: none | text: "))
 GEMMA_MAX_SEQ_LENGTH = 512
@@ -288,10 +308,18 @@ GEMMA_FAMILY = ModelFamily(
     name="embeddinggemma", repository=GEMMA_MODEL_REPO, revision=GEMMA_MODEL_REVISION,
     max_seq_length=GEMMA_MAX_SEQ_LENGTH, batch_size=GEMMA_ENCODE_BATCH_SIZE, pooling=GEMMA_POOLING,
     output=GEMMA_OUTPUT, prompts=GEMMA_PROMPTS, artifact_sha256=((ARTIFACT_GEMMA, GEMMA_ARTIFACT_SHA256),),
-    data_files=((ARTIFACT_GEMMA, (GEMMA_ARTIFACT_DATA, GEMMA_ARTIFACT_DATA_SHA256)),),
     tokenizer_sha256=GEMMA_TOKENIZER_SHA256,
 )
-_FAMILY_OF_ARTIFACT = {**{artifact: MINILM_FAMILY for artifact in MINILM_ARTIFACTS}, ARTIFACT_GEMMA: GEMMA_FAMILY}
+# Reads indexes built before 0.5.2; never chosen for a new or rebuilt index.
+GEMMA_LEGACY_FAMILY = dataclasses.replace(
+    GEMMA_FAMILY, name="embeddinggemma-legacy", repository=GEMMA_LEGACY_MODEL_REPO,
+    revision=GEMMA_LEGACY_MODEL_REVISION,
+    artifact_sha256=((ARTIFACT_GEMMA_LEGACY, GEMMA_LEGACY_ARTIFACT_SHA256),),
+    data_files=((ARTIFACT_GEMMA_LEGACY, (GEMMA_LEGACY_ARTIFACT_DATA, GEMMA_LEGACY_ARTIFACT_DATA_SHA256)),),
+)
+GEMMA_FAMILIES = (GEMMA_FAMILY, GEMMA_LEGACY_FAMILY)
+_FAMILY_OF_ARTIFACT = {**{artifact: MINILM_FAMILY for artifact in MINILM_ARTIFACTS}, ARTIFACT_GEMMA: GEMMA_FAMILY,
+                       ARTIFACT_GEMMA_LEGACY: GEMMA_LEGACY_FAMILY}
 SUPPORTED_ARTIFACTS = frozenset(_FAMILY_OF_ARTIFACT)
 # Which family NEW indexes are built with. Existing indexes are always read
 # with the family and artifact they recorded (`artifact_for_index`).
@@ -321,6 +349,12 @@ def family_recipe_tag(family: ModelFamily) -> str:
 
 def family_of(artifact: str) -> ModelFamily:
     return _FAMILY_OF_ARTIFACT[artifact]
+
+
+def is_gemma_model(model_id: str) -> bool:
+    """Whether an index identity (`repo@revision#artifact`) names an
+    EmbeddingGemma file, current or legacy."""
+    return any(model_id.startswith(f"{family.repository}@") for family in GEMMA_FAMILIES)
 
 
 # [A62] Automatic choice (the default): EmbeddingGemma when building the index
@@ -847,6 +881,14 @@ def _core_section() -> dict:
                                         normalization=SEMANTIC_NORMALIZATION)
 
 
+def _disable_runtime_telemetry(onnxruntime) -> None:
+    """Urdyn is local-first: ask ONNX Runtime not to emit usage telemetry
+    before any session exists. Builds without the switch have none to stop."""
+    switch = getattr(onnxruntime, "disable_telemetry_events", None)
+    if callable(switch):
+        switch()
+
+
 @functools.lru_cache(maxsize=1)
 def _observed_onnx_runtime() -> tuple:
     import onnxruntime
@@ -1067,7 +1109,7 @@ def artifact_for_index(meta: "SemanticMeta") -> str | None:
     meta = dataclasses.replace(meta, provider=_representation.base_provider(meta.provider or ""))
     model_id = meta.model_id or ""
     artifact = None
-    for family in (MINILM_FAMILY, GEMMA_FAMILY):
+    for family in (MINILM_FAMILY, *GEMMA_FAMILIES):
         live = _live(family)
         prefix = f"{live.repository}@{live.revision}#"
         if model_id.startswith(prefix):
@@ -1615,6 +1657,8 @@ def _construct_encoder(artifact: str, *, local_files_only: bool) -> _OnnxTextEnc
         onnx_path, data_paths = _colocated(onnx_path, data_paths, artifact)
     import onnxruntime
     from tokenizers import Tokenizer
+
+    _disable_runtime_telemetry(onnxruntime)
 
     def identity(st: os.stat_result) -> tuple:
         return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
