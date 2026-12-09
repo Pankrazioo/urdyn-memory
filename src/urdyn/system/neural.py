@@ -48,7 +48,7 @@ class NeuralMemory:
             if self.operational is None:raise AccessDenied('operational scope binding required')
             authorized,binding=self.operational._open(principal,brain,r.get('owner'),'history' if history else 'read')
             if authorized.urdyn_id!=handle.urdyn_id:raise AccessDenied('Brain binding changed')
-            self.operational._decode(m,handle,binding)
+            if self.operational._decode(m,handle,binding) is None:raise ValueError('operational record identity mismatch')
             scope=current_scope(self,principal,brain)
             if scope is not None:current=scope.records(self.operational,handle,binding).get(r.get('record_id'))
             else:current=next((record for _,record in self.operational._current(handle,binding) if record.get('record_id')==r.get('record_id')),None)

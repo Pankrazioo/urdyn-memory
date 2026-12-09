@@ -248,7 +248,7 @@ brain.semantic_setup()                     # rebuilds the derived index
 
 ## 🛠 Current scope and limitations
 
-Urdyn is alpha software (release 0.6.0). It does not currently include:
+Urdyn is alpha software (release 0.7.0). It does not currently include:
 
 - cloud sync;
 - a GUI or desktop application;
@@ -268,7 +268,7 @@ backup.create_backup("my-brain", "my-brain-backup.zip")
 backup.restore_backup("my-brain", "my-brain-backup.zip")
 ```
 
-A backup holds the Brain's canonical files under `.urdyn/` and nothing else: project files are never archived. A Brain directory (only `.urdyn/` and `.gitignore`) is restored as a whole directory; a Brain inside a project has only its `.urdyn/` replaced, and project files are never moved, read or rewritten. In both cases the previous Brain is kept next to the directory (`.<name>.rollback`) until you remove it. The semantic index and the dev watcher's settings are not archived (rebuild the index with `urdyn semantic setup`); a running watcher must be stopped first (`urdyn watch stop`). Archives record the engine version that wrote them; 0.6.0 restores archives written by 0.4.0, 0.5.0, 0.5.1 and 0.6.0.
+A backup holds the Brain's canonical files under `.urdyn/` and nothing else: project files are never archived. A Brain directory (only `.urdyn/` and `.gitignore`) is restored as a whole directory; a Brain inside a project has only its `.urdyn/` replaced, and project files are never moved, read or rewritten. In both cases the previous Brain is kept next to the directory (`.<name>.rollback`) until you remove it. The semantic index and the dev watcher's settings are not archived (rebuild the index with `urdyn semantic setup`); a running watcher must be stopped first (`urdyn watch stop`). Archives record the engine version that wrote them; 0.7.0 restores archives written by 0.4.0, 0.5.0, 0.5.1, 0.6.0 and 0.7.0.
 
 Restore is staged and atomic, keeps the previous Brain, and refuses an archive of a different Brain. Brains written by Urdyn 0.1.0–0.4.0 open unchanged; development-era Cortex stores are refused, never migrated implicitly. The full-text index can be checked and rebuilt explicitly with `urdyn search-index status|rebuild`, which also recovers a damaged index with a safety copy. See [backup and recovery](docs/backup-and-recovery.md), [search index](docs/search-index.md) and [compatibility](docs/compatibility.md).
 

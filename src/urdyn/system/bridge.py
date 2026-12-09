@@ -467,9 +467,10 @@ class Broker:
         """Ids of memories that are not agent records, scanned incrementally."""
         while True:
             page = handle.memory_refs(after=self._refs_after, limit=256)
+            memories = handle.get_memories([row[1] for row in page]) if page else {}
             for row in page:
                 self._refs_after = row[0]
-                memory = handle.get_memory(row[1])
+                memory = memories[row[1]]
                 if memory is not None and not _is_record(memory.content):
                     self._plain.add(row[1])
             if len(page) < 256:
@@ -641,6 +642,9 @@ class Broker:
                               f"this key already exists; to change it pass expected_revision={current['memory_id']}")
         elif args.get('expected_revision'):
             raise Refused('not_found', 'expected_revision', 'no memory with this key exists yet; omit expected_revision to create it')
+        elif len(records) >= self.operational.MAX_CURRENT_RECORDS:
+            raise Refused('record_limit_reached', 'key', 'this project holds the most current memories allowed; '
+                          'change an existing key with expected_revision instead')
         handle=self.board.brain_adapter.open(g.principal,'bound','write')
         evidence=handle.add_evidence(claim,kind='user_statement')
         receipt=self.integration.consolidate_record(g.principal,dict(brain='bound',owner=g.owner,key=args['key'],category=category,value=args['value'],

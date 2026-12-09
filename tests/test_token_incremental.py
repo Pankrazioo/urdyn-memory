@@ -1,5 +1,6 @@
 """Currentness before eligibility quota, bounded work, cooperative recovery and purge."""
 import pytest
+from pathlib import Path
 from test_neural_information import lab
 from test_token_index import fake_codec
 
@@ -179,8 +180,20 @@ def test_derivatives_cannot_be_opened_as_another_brain(lab,tmp_path,monkeypatch)
     from urdyn.system import Motherboard
     b,board,s,o=prepared(lab,monkeypatch)
     second=Urdyn.create(tmp_path/'other','general');other=Motherboard(BrainRouter({'one':BrainBinding(second.urdyn_id,second.path)}),board.security,tmp_path/'other-reviews').token_index()
-    dest=other._index(second).path;dest.parent.mkdir(parents=True);shutil.copyfile(s._index(b).path,dest)
+    import sqlite3
+    dest=other._index(second).path;dest.parent.mkdir(parents=True)
     monkeypatch.setattr(other,'_codec',lambda h:pytest.fail('wrong Brain loaded encoder'))
+    # The index keeps recent commits in its write-ahead log: a copy of the main
+    # file alone holds part of it, a backup holds all of it. Neither is read as
+    # this Brain's index.
+    shutil.copyfile(s._index(b).path,dest)
+    try:result=other.search('owner','one','late')
+    except ValueError as exc:assert 'incompatible derived' in str(exc)
+    else:assert not result.get('items') and not result.get('hits'),result
+    for suffix in ('','-wal','-shm'):Path(str(dest)+suffix).unlink(missing_ok=True)
+    source,target=sqlite3.connect(s._index(b).path),sqlite3.connect(dest)
+    with target:source.backup(target)
+    source.close();target.close()
     with pytest.raises(ValueError,match='incompatible derived'):other.search('owner','one','late')
 
 

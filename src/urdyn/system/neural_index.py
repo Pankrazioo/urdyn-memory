@@ -1,6 +1,13 @@
 """Rebuildable episode adjacency. IDs only; canonical memory is authoritative."""
+import os
 import sqlite3
 from contextlib import contextmanager
+
+# Write-ahead log size past which a write folds it back into the database and
+# truncates it. Connections here are short-lived and do not checkpoint on close,
+# and SQLite's automatic checkpoint then never restarts the log: it grew by every
+# commit (300 MB after a few thousand writes) and slowed every read with it.
+WAL_LIMIT = 4 << 20
 
 
 class EpisodeIndex:
@@ -11,6 +18,16 @@ class EpisodeIndex:
         if write:
             self.path.parent.mkdir(parents=True,exist_ok=True)
             db=sqlite3.connect(self.path,timeout=2)
+            # Derived and rebuilt from canonical memory, so its commits need not
+            # wait for the disk: WAL with synchronous NORMAL, and no checkpoint
+            # each time a connection closes (each operation opens its own, and
+            # that checkpoint cost 0.3-0.4 s per commit on a rotating disk; the
+            # log is folded back past WAL_LIMIT instead). A crash can lose the last
+            # commits, never leave half of one; the seal and cursor checks then
+            # fall back to canonical memory and the rebuild catches up.
+            db.execute('PRAGMA journal_mode=WAL');db.execute('PRAGMA synchronous=NORMAL')
+            option=getattr(sqlite3,'SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE',None)
+            if option is not None:db.setconfig(option,True)
         else:db=sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)
         try:
             with db:
@@ -22,6 +39,10 @@ class EpisodeIndex:
                 if db.execute('SELECT brain_id,version FROM identity').fetchall()!=[(self.brain_id,2)]:
                     raise ValueError('incompatible derived episode index')
                 yield db
+            if write:
+                try:large=os.path.getsize(str(self.path)+'-wal')>WAL_LIMIT
+                except OSError:large=False
+                if large:db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
         finally:db.close()
 
     def publish(self,episode_id,members):

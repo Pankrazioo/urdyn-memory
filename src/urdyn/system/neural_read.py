@@ -2,6 +2,8 @@
 
 No handle or permission cache. Reentrant canonical writes invalidate the view;
 cooperating external writers wait for the bounded navigation request to finish.
+The event order of current memories is kept per Brain across requests and
+brought up to date from the events after its cursor (see `_EventOrder`).
 """
 from contextvars import ContextVar
 from functools import wraps
@@ -10,6 +12,49 @@ import threading
 from urdyn._lifecycle import lifecycle
 
 _active=ContextVar('urdyn_neural_read',default=None)
+
+
+def _stamp(handle):
+    return tuple((s.st_dev,s.st_ino) for s in ((handle.path/'.urdyn').stat(),(handle.path/'.urdyn/memory.db').stat()))
+
+
+class _EventOrder:
+    """Event sequence of every current memory of one Brain, read once.
+
+    Events are append-only, so only the suffix after the cursor is read. It
+    starts again when the storage files were replaced or the event at the
+    cursor is no longer the one it read (a restore). Callers hold the Brain's
+    lifecycle lock, which serializes every use of one instance.
+    """
+    PAGE=256
+
+    def __init__(self):
+        self.stamp=None;self.cursor=0;self.anchor=None;self.order={}
+
+    def refresh(self,handle):
+        stamp=_stamp(handle)
+        if stamp!=self.stamp or not self._anchor_holds(handle):
+            self.stamp=stamp;self.cursor=0;self.anchor=None;self.order={}
+        while True:
+            page=handle.memory_refs(after=self.cursor,limit=self.PAGE)
+            for seq,mid,_,_,_,supersedes,old in page:
+                if supersedes:self.order.pop(supersedes,None)
+                if not old:self.order[mid]=seq
+            if page:self.cursor,self.anchor=page[-1][0],page[-1][1]
+            if len(page)<self.PAGE:return
+
+    def _anchor_holds(self,handle):
+        if self.anchor is None:return self.cursor==0
+        rows=handle.memory_refs(after=self.cursor-1,limit=1)
+        return bool(rows) and (rows[0][0],rows[0][1])==(self.cursor,self.anchor)
+
+
+_orders={};_orders_guard=threading.Lock()
+
+
+def _event_order(handle):
+    with _orders_guard:
+        return _orders.setdefault((str(handle.path),handle.urdyn_id),_EventOrder())
 
 
 class ReadScope:
@@ -26,18 +71,13 @@ class ReadScope:
     def refresh(self,handle):
         # A same-thread restore can replace storage while retaining Brain ID and
         # event cursor. Never carry a snapshot across that replacement.
-        stamp=tuple((s.st_dev,s.st_ino) for s in ((handle.path/'.urdyn').stat(),(handle.path/'.urdyn/memory.db').stat()))
+        stamp=_stamp(handle)
         if self.storage is not None and stamp!=self.storage:raise ValueError('Brain storage changed during navigation')
         self.storage=stamp
         if self.initialized and not handle.memory_refs(after=self.cursor,limit=1):return
         self.current.clear()
-        while True:
-            page=handle.memory_refs(after=self.cursor,limit=256)
-            for seq,mid,_,_,_,supersedes,old in page:
-                if supersedes:self.order.pop(supersedes,None)
-                if not old:self.order[mid]=seq
-            if page:self.cursor=page[-1][0]
-            if len(page)<256:break
+        shared=_event_order(handle);shared.refresh(handle)
+        self.cursor,self.order=shared.cursor,shared.order
         self.initialized=True
 
     def records(self,api,handle,binding):

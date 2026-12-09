@@ -51,7 +51,7 @@ Budget counts complete JSON characters, not model tokens; whole-item admission
 includes provenance and diagnostic fields. Informational completeness always stays
 not_assessed. Retrieval channel completeness is not a claim that every useful fact
 or constraint has been found. Existing query limits apply (up to 1,000 returned hits
-per query, at most four expansions); current-record cap 5,000 is not a history scan
+per query, at most four expansions); current-record cap 10,000 is not a history scan
 bound. This increment handles structured operational records, not arbitrary Source
 documents or all unstructured Memory formats. Aster/document selector is untouched.
 

@@ -126,6 +126,7 @@ about when there is one, and a fixed `hint`. It never echoes argument values, pa
 | `not_found` | no current memory of this project with that id (the same answer whether the id exists elsewhere or not) |
 | `revision_conflict` | the key exists: pass its current `memory_id` as `expected_revision` to change it |
 | `key_taken` | the key belongs to another author or project |
+| `record_limit_reached` | the project holds the most current memories allowed (10,000); change an existing key instead |
 | `write_limit_reached`, `call_limit_reached`, `session_revoked` | limits set by the host |
 | `operation_refused` | anything else; details stay on the host |
 

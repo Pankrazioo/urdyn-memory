@@ -7,6 +7,7 @@ import dataclasses
 import datetime as dt
 import json
 import sqlite3
+import threading
 from uuid import uuid4
 from collections.abc import Mapping
 from urdyn._lifecycle import lifecycle
@@ -17,6 +18,11 @@ PERSONAL=frozenset({'identity','role','preference','competence'})
 ORIGINS={'declared':'user_asserted','observed':'verified','inferred':'inferred','hypothesis':'inferred'}
 CHECKS=frozenset({'tool_output','command_output','test_result','user_confirmation'})
 EXPERIENCE_FIELDS=frozenset({'situation','objective','problem','solution','result','conditions','tools','avoid'})
+# The most current records one binding (owner and project) may hold. A
+# project's context and overview consider every current record of the project,
+# up to this same number (consolidation.project_context), so a project can
+# never hold records its searches would not see.
+PROJECT_RECORD_LIMIT=10000
 
 
 def encoded(value):
@@ -60,6 +66,7 @@ class OperationalMemory:
         if not isinstance(bindings,Mapping) or any(not isinstance(v,OperationalBinding) for v in bindings.values()):raise ValueError('explicit operational bindings required')
         self.system=motherboard;self.bindings=dict(bindings)
         self.clock=clock or (lambda:dt.datetime.now(dt.timezone.utc))
+        self._views={};self._views_guard=threading.Lock()
 
     def _open(self,principal,brain,owner,op):
         from . import AccessDenied
@@ -72,15 +79,31 @@ class OperationalMemory:
         try:r=json.loads(m.content)
         except (ValueError,TypeError):return None
         if not isinstance(r,dict) or r.get('schema')!=SCHEMA:return None
-        if (r.get('brain_id'),r.get('owner'),r.get('scope'),r.get('brain_kind'))!=(handle.urdyn_id,binding.owner,binding.scope,binding.kind):raise ValueError('operational record identity mismatch')
+        # A Brain may hold the records of several owners and scopes (projects):
+        # each binding reads only its own. A record of this binding written for
+        # another Brain is a copy, and is refused.
+        if (r.get('owner'),r.get('scope'),r.get('brain_kind'))!=(binding.owner,binding.scope,binding.kind):return None
+        if r.get('brain_id')!=handle.urdyn_id:raise ValueError('operational record identity mismatch')
         if r.get('category') not in CATEGORIES or r.get('origin') not in ORIGINS or r.get('status') not in ('active','revoked','deleted'):raise ValueError('invalid operational record')
         if m.epistemic_state!=ORIGINS[r['origin']]:raise ValueError('epistemic state mismatch')
         if r.get('required') and (r['category']!='constraint' or r['origin']!='declared' or r.get('proposer')!=binding.owner or not r.get('required_authorized')):raise ValueError('unauthorized required record')
         return r
 
+    # A new key is refused at the ceiling, a revision of a current one is not.
+    # Notes, documents and the records of other projects do not count.
+    MAX_CURRENT_RECORDS=PROJECT_RECORD_LIMIT
+
+    def _view(self,handle,binding):
+        """The live view of this Brain and binding's current records (see operational_view)."""
+        from .operational_view import OperationalView
+        key=(str(handle.path),handle.urdyn_id,binding)
+        with self._views_guard:
+            return self._views.setdefault(key,OperationalView())
+
     def _current(self,handle,binding,*,state=None):
-        if state is None:state=handle.state()
-        if len(state)>5000:raise ValueError('current-record limit exceeded')
+        """Current records of the binding, in event order. Without `state`, from the
+        live view; with it, by decoding that state (the full scan)."""
+        if state is None:return self._view(handle,binding).current(self,handle,binding)
         records=[];seen=set()
         for m in state:
             r=self._decode(m,handle,binding)
@@ -154,6 +177,7 @@ class OperationalMemory:
                 if old is None or old[1]['category']!=category:raise ValueError('current matching revision required')
                 if principal!=owner and not (old[1]['proposer']==principal and (old[1]['origin'] in ('inferred','hypothesis') or old[1]['origin']=='observed' and origin=='observed')):raise ValueError('owner must authorize correction of established profile')
             if any(r['category']==category and r['key']==key and (old is None or m.memory_id!=old[0].memory_id) for m,r in records):raise ValueError('explicit current revision required for correction')
+            if old is None and len(records)>=self.MAX_CURRENT_RECORDS:raise ValueError('current-record limit reached; revise or withdraw a record')
             for mid in support_ids:
                 if mid not in by_id or by_id[mid][1]['status']!='active':raise ValueError('current same-owner/scope canonical support required')
             if organization is not None:
@@ -224,9 +248,11 @@ class OperationalMemory:
     def records(self,principal,brain,owner,*,history=False):
         if type(history) is not bool:raise ValueError('history must be boolean')
         handle,binding=self._open(principal,brain,owner,'history' if history else 'read')
+        if not history:
+            pairs=self._view(handle,binding).current(self,handle,binding,check_keys=False)
+            return [dict(record=r,memory_id=m.memory_id,current=True,evidence_ids=list(m.evidence_ids)) for m,r in pairs]
         current={m.memory_id for m in handle.state()}
-        memories=handle.timeline() if history else handle.state()
-        return [dict(record=r,memory_id=m.memory_id,current=m.memory_id in current,evidence_ids=list(m.evidence_ids)) for m in memories if (r:=self._decode(m,handle,binding)) is not None]
+        return [dict(record=r,memory_id=m.memory_id,current=m.memory_id in current,evidence_ids=list(m.evidence_ids)) for m in handle.timeline() if (r:=self._decode(m,handle,binding)) is not None]
 
     def packet(self,principal,brain,owner,task,*,tags=(),budget=8192):
         handle,binding=self._open(principal,brain,owner,'read')

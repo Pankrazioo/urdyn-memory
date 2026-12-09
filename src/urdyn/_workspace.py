@@ -1021,6 +1021,30 @@ class Urdyn:
         with store:
             return store.get_memory(memory_id, include_superseded=allow_history)
 
+    MAX_MEMORIES_PER_READ = 4096
+
+    @guarded
+    def get_memories(self, memory_ids, *, allow_history: bool = False) -> dict:
+        """Resolve several revisions in one checked read: `{memory_id: Memory or None}`.
+
+        Same answers as calling `get_memory` for each id, with one identity
+        and storage check for the whole batch. At most 4096 ids.
+        """
+        from ._memory import MEMORY_ID_PATTERN
+        if not isinstance(memory_ids, (list, tuple, set, frozenset)) or len(memory_ids) > self.MAX_MEMORIES_PER_READ:
+            raise ValueError(f"a list of at most {self.MAX_MEMORIES_PER_READ} memory ids required")
+        if any(not isinstance(mid, str) or not MEMORY_ID_PATTERN.fullmatch(mid) for mid in memory_ids):
+            raise ValueError("invalid canonical memory identity")
+        if type(allow_history) is not bool:
+            raise ValueError("boolean history control required")
+        if not memory_ids:
+            return {}
+        store = MemoryStore.open_if_exists(self._db_path, brain_id=self._urdyn_id)
+        if store is None:
+            return dict.fromkeys(memory_ids)
+        with store:
+            return store.get_memories(memory_ids, include_superseded=allow_history)
+
     @guarded
     def memory_refs(self, *, after: int = 0, limit: int = 64):
         """Compact, event-ordered reference page; not an authorization grant."""
@@ -1058,8 +1082,7 @@ class Urdyn:
         if store is None:
             return []
         with store:
-            current_ids = store.current_ids()
-            return [memory for memory in store.timeline(kind) if memory.memory_id in current_ids]
+            return store.current_state(kind)
 
     @guarded
     def record_conflict(self, memory_a: Memory, memory_b: Memory) -> Conflict:

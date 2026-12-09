@@ -129,3 +129,44 @@ def test_recall_returns_multiple_relevant_results(tmp_path):
 
     assert len(sqlite_results) == 1
     assert len(api_results) == 1
+
+
+def test_get_memories_matches_get_memory_in_one_read(tmp_path):
+    from urdyn import Urdyn
+    cx = Urdyn.create(tmp_path / "b", "general")
+    old = cx.remember("Il pane arriva alle sette.", kind="note")
+    new = cx.remember("Il pane arriva alle sei.", kind="note", supersedes=old.memory_id)
+    absent = next(c * 32 for c in "0123" if c * 32 not in (old.memory_id, new.memory_id))
+    ids = [new.memory_id, old.memory_id, absent]
+    assert cx.get_memories(ids) == {mid: cx.get_memory(mid) for mid in ids}
+    assert cx.get_memories(ids)[old.memory_id] is None  # superseded: history is explicit
+    assert cx.get_memories(ids, allow_history=True)[old.memory_id] == cx.get_memory(old.memory_id, allow_history=True)
+    assert cx.get_memories([]) == {}
+    with pytest.raises(ValueError):
+        cx.get_memories(["not an id"])
+    with pytest.raises(ValueError):
+        cx.get_memories(new.memory_id)  # a string is not a list of ids
+    with pytest.raises(ValueError):
+        cx.get_memories([new.memory_id] * (cx.MAX_MEMORIES_PER_READ + 1))
+
+
+def test_get_memories_keeps_evidence_order_and_refuses_a_corrupted_role(tmp_path):
+    import sqlite3
+    from urdyn import Urdyn, UrdynStorageError
+    cx = Urdyn.create(tmp_path / "b", "general")
+    proof, note = cx.add_evidence("Fattura del 3 marzo.", kind="user_confirmation"), cx.add_evidence("Detto dal fornitore.")
+    lesson = cx.remember("Il pesce arriva il martedì.", kind="lesson", epistemic_state="verified",
+                         evidence=[note], supporting_evidence=[proof])
+    plain = cx.remember("Il pane arriva alle sei.")
+    batch = cx.get_memories([lesson.memory_id, plain.memory_id])
+    assert batch == {lesson.memory_id: cx.get_memory(lesson.memory_id), plain.memory_id: cx.get_memory(plain.memory_id)}
+    assert batch[lesson.memory_id].evidence_ids == cx.get_memory(lesson.memory_id).evidence_ids
+    assert batch[lesson.memory_id].supporting_evidence_ids == (proof.evidence_id,)
+    connection = sqlite3.connect(cx.path / ".urdyn" / "memory.db")
+    with connection:
+        connection.execute("UPDATE memory_evidence SET role = 'weird' WHERE memory_id = ?", (lesson.memory_id,))
+    connection.close()
+    with pytest.raises(UrdynStorageError):
+        cx.get_memory(lesson.memory_id)
+    with pytest.raises(UrdynStorageError):
+        cx.get_memories([plain.memory_id, lesson.memory_id])

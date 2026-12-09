@@ -144,6 +144,13 @@ def _dependencies():
     return result
 
 
+def _is_operational(memory):
+    from .operational import SCHEMA
+    try:record=json.loads(memory.content)
+    except (TypeError,ValueError):return False
+    return isinstance(record,dict) and record.get('schema')==SCHEMA
+
+
 def _projection(handle):
     memories=handle.timeline();eids=sorted({eid for m in memories for eid in m.evidence_ids})
     return {'brain_id':handle.urdyn_id,'profile':handle.profile,
@@ -275,8 +282,14 @@ def restore_operational_backup(source, destination, *, expected_manifest_sha256,
     if digest(encode(restored_reviews))!=verification['reviews_projection_sha256']:raise IntegrityError('restored review projection mismatch')
     board=Motherboard(BrainRouter({alias:BrainBinding(bid,handle.path)}),security,reviews)
     api=OperationalMemory(board,{alias:binding})
-    # Decode all operational history under the restored Brain/scope/owner binding.
-    for memory in handle.timeline():api._decode(memory,handle,binding)
+    # Decode the operational history under the restored Brain/scope/owner
+    # binding. A Brain may also hold records of other projects; the binding
+    # must govern at least one record when the Brain holds any.
+    governed=operational=0
+    for memory in handle.timeline():
+        if api._decode(memory,handle,binding) is not None:governed+=1
+        elif _is_operational(memory):operational+=1
+    if operational and not governed:raise IntegrityError('snapshot binding governs no operational record')
     report={'status':'RESTORED_AND_VERIFIED','brain_id':bid,'brain_alias':alias,
             'history_count':len(handle.timeline()),'review_present':manifest['review_present'],
             'policy':'supplied by host; no authentication claimed','semantic':'index absent; prepare offline if required'}

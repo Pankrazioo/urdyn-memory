@@ -454,7 +454,10 @@ class RemoteServer:
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
-    timeout = 60
+    # Seconds a connection may stay silent (while sending a request or idle
+    # between two): a client that trickles bytes holds one of MAX_WORKERS slots
+    # for at most this long per byte. Requests and answers here are small.
+    timeout = 20
 
     def version_string(self):
         return 'urdyn'

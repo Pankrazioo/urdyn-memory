@@ -1,6 +1,47 @@
 # Changelog
 
-## 0.6.0 — unreleased
+## 0.7.0 — 2026-12-10
+
+Bigger Brains: several projects share one Brain, each project holds up to 10,000 current
+memories, and searches and writes no longer slow down as the Brain grows.
+
+### Bigger Brains
+
+- Several projects share one Brain: agents of each project write and read only that project's
+  memories, and the same key can exist in two projects. A Brain holding the memories of one
+  project used to refuse writes from any other.
+- A project holds up to 10,000 current memories (the ceiling was 5,000 per Brain), and the ceiling
+  counts only the project's own current memories: notes, documents and other projects no longer use
+  it up (a Brain with more than 5,000 notes refused every agent write). At the ceiling, a new key is
+  refused with `record_limit_reached`; changing an existing key still works. Searches see every
+  current memory up to the ceiling: before, a project with more than 4,096 memories accepted writes
+  and returned empty searches, and every revision of a memory used up room in that bound.
+- Searches and writes no longer slow down with every memory added: the full integrity scan of the
+  database runs again only when the file has changed (identity, schema and binding checks still run
+  on every call), and memories are read in batches. With 600 agent memories in one project, one
+  search went from 13.3 s to 0.5 s (1.2 s right after a write) on a 2-core CPU; the memories found
+  are the same.
+- Agent searches and writes no longer reread every memory of the project: a live view of the current
+  memories is brought up to date from the memories recorded since the previous call. With 5,000
+  memories in one project on a 2-core CPU, the first search of a new process takes 1.9 s, later
+  searches 0.5 s and a write 0.4 s (1.1 s on a rotating disk, mostly the database waiting for the
+  disk to confirm the write); with 10,000, searches take 0.9 s and writes 0.5 s (1.3 s on a rotating
+  disk).
+- The derived navigation index uses a write-ahead log and no longer waits for the disk on every
+  commit. It is rebuilt from the memories, so a crash that loses its last commits only means a
+  slower first search. Indexes written by 0.6.0 are read as they are and sealed again on the next
+  write.
+
+### Remote apps
+
+- `urdyn serve` closes a connection that stays silent for 20 seconds (it was 60), so a client
+  that sends a request a byte at a time holds one of the 32 request slots for less time.
+
+### Package
+
+- Backups record engine version 0.7.0; 0.7.0 restores archives written by 0.4.0 to 0.7.0.
+
+## 0.6.0 — 2026-12-09
 
 Urdyn in every AI: ChatGPT and Claude on the web, desktop and phone reach a Brain through a server
 that makes them sign in, Claude Code installs Urdyn as a plugin, and more agents connect with one

@@ -221,7 +221,7 @@ Per i documenti di progetto seminati, la rilevanza semantica viene calcolata all
 
 ## 🛠 Ambito attuale e limiti
 
-Urdyn è software alpha (release 0.6.0). Attualmente non include:
+Urdyn è software alpha (release 0.7.0). Attualmente non include:
 
 - sincronizzazione cloud;
 - GUI o applicazione desktop;
@@ -255,7 +255,7 @@ backup.create_backup("my-brain", "my-brain-backup.zip")
 backup.restore_backup("my-brain", "my-brain-backup.zip")
 ```
 
-Un backup contiene i file canonici del Brain sotto `.urdyn/` e nient'altro: i file del progetto non vengono mai archiviati. Una directory Brain (solo `.urdyn/` e `.gitignore`) viene ripristinata come directory intera; per un Brain dentro un progetto viene sostituita solo la sua `.urdyn/`, e i file del progetto non vengono mai spostati, letti o riscritti. In entrambi i casi il Brain precedente resta accanto alla directory (`.<nome>.rollback`) finché non lo rimuovi. L'indice semantico e le impostazioni del watcher dev non vengono archiviati (l'indice si ricostruisce con `urdyn semantic setup`); un watcher in esecuzione va prima fermato (`urdyn watch stop`). Gli archivi registrano la versione del motore che li ha scritti; la 0.6.0 ripristina archivi scritti dalla 0.4.0, dalla 0.5.0, dalla 0.5.1 e dalla 0.6.0.
+Un backup contiene i file canonici del Brain sotto `.urdyn/` e nient'altro: i file del progetto non vengono mai archiviati. Una directory Brain (solo `.urdyn/` e `.gitignore`) viene ripristinata come directory intera; per un Brain dentro un progetto viene sostituita solo la sua `.urdyn/`, e i file del progetto non vengono mai spostati, letti o riscritti. In entrambi i casi il Brain precedente resta accanto alla directory (`.<nome>.rollback`) finché non lo rimuovi. L'indice semantico e le impostazioni del watcher dev non vengono archiviati (l'indice si ricostruisce con `urdyn semantic setup`); un watcher in esecuzione va prima fermato (`urdyn watch stop`). Gli archivi registrano la versione del motore che li ha scritti; la 0.7.0 ripristina archivi scritti dalla 0.4.0, dalla 0.5.0, dalla 0.5.1, dalla 0.6.0 e dalla 0.7.0.
 
 Il ripristino passa da uno staging, è atomico, conserva il Brain precedente e rifiuta l'archivio di un Brain diverso. I Brain scritti da Urdyn 0.1.0–0.4.0 si aprono senza modifiche; gli store Cortex dell'epoca di sviluppo sono rifiutati, mai migrati implicitamente. L'indice full-text si verifica e si ricostruisce esplicitamente con `urdyn search-index status|rebuild`, che recupera anche un indice danneggiato dopo una copia di sicurezza. Vedi [backup e ripristino](docs/backup-and-recovery.md), [indice di ricerca](docs/search-index.md) e [compatibilità](docs/compatibility.md) (documentazione in inglese).
 

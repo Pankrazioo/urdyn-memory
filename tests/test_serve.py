@@ -360,3 +360,27 @@ def test_admin_commands(setup, monkeypatch, capsys):
     connection_id = listing.split()[0]
     assert serve_main(['revoke', connection_id]) == 0
     assert oauth.connections(setup['store']) == []
+
+
+def test_a_silent_connection_frees_its_slot(setup, monkeypatch):
+    import socket
+    import time
+    from urdyn.system import serve
+    monkeypatch.setattr(serve._Handler, 'timeout', 0.5)
+    server, client = setup['start']()
+    silent = socket.create_connection(('127.0.0.1', client.port))
+    try:
+        silent.sendall(b'GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n')  # headers never finished
+        started = time.monotonic()
+        silent.settimeout(5)
+        assert silent.recv(1024) == b''  # the server hangs up
+        assert time.monotonic() - started < 3
+    finally:
+        silent.close()
+    status, _, _ = client.request('GET', '/healthz')
+    assert status == 200
+
+
+def test_connections_are_dropped_after_twenty_silent_seconds():
+    from urdyn.system import serve
+    assert serve._Handler.timeout == 20

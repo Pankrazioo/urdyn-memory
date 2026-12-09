@@ -6,7 +6,7 @@ from . import consolidation as c
 from .neural_read import current_scope
 
 RANK={'corrects':0,'completes':0,'result_of':1,'motivated_by':2,'depends_on':3,'related_to':4}
-LIMIT=4096
+LIMIT=c.PROJECT_RECORD_LIMIT
 
 
 def relations(record):
@@ -25,11 +25,12 @@ def load(neural,principal,brain,root,allow_history):
     try:
         with index.connect() as db:
             seal=db.execute('SELECT expected_rows,checksum FROM navigation_integrity WHERE binding=?',(bk,)).fetchone()
-            if seal is None or tuple(seal)!=c.navigation_seal(db,bk):raise ValueError('invalid navigation seal')
+            if seal is None or tuple(seal)!=c.navigation_seal(db,bk,seal[1]):raise ValueError('invalid navigation seal')
             progress=db.execute('SELECT cursor FROM navigation_progress WHERE binding=?',(bk,)).fetchone()
             cursor=progress[0] if progress else 0
             if type(cursor) is not int or not 0<=cursor<=scope.cursor:raise ValueError('invalid navigation cursor')
-            rows=db.execute('SELECT memory_id,digest,payload,checksum FROM operational_navigation WHERE binding=? AND project=? ORDER BY memory_id LIMIT ?', (bk,pk,LIMIT+1)).fetchall()
+            # Only current revisions count against the bound (see consolidation.candidates).
+            rows=[row for row in db.execute('SELECT memory_id,digest,payload,checksum FROM operational_navigation WHERE binding=? AND project=? ORDER BY memory_id', (bk,pk)) if row[0] in scope.order]
             if len(rows)>LIMIT:raise ValueError('navigation metadata bound')
         for mid,digest,payload,checksum in rows:
             value=json.loads(payload)

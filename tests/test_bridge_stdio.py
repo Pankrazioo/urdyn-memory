@@ -211,3 +211,47 @@ def test_model_change_rebuilds_agent_record_windows(brain, tmp_path, monkeypatch
     assert refresh_token_windows(brain) == dict(rebuilt=2, current=0, failed=0)
     assert models() == ['new-model', 'new-model']
     assert refresh_token_windows(brain) == dict(rebuilt=0, current=2, failed=0)
+
+
+def test_projects_share_a_brain_and_see_only_their_own_records(brain):
+    """Two projects in one Brain: both can write, each reads only its records.
+
+    The search words match both records; each project gets only its own.
+    """
+    kitchen, hall = grant_for(brain, project='cucina'), grant_for(brain, project='sala')
+    first = _session(StdioBroker(kitchen), INIT,
+                     _call(2, 'memory_write', key='chiusura', value='La cucina chiude alle 22.', role='decision',
+                           source='detto dal titolare'))
+    second = _session(StdioBroker(hall), INIT,
+                      _call(2, 'memory_write', key='chiusura', value='La sala chiude alle 23.', role='decision',
+                            source='detto dal titolare'),
+                      _call(3, 'memory_search', text='chiude'),
+                      _call(4, 'memory_read', memory_id=first[2][0]['memory_id']))
+    (kitchen_receipt, kitchen_error), (hall_receipt, hall_error) = first[2], second[2]
+    assert not kitchen_error and not hall_error  # the same key in another project is not a conflict
+    assert [i['value'] for i in second[3][0]['items']] == ['La sala chiude alle 23.']
+    assert second[4][1]  # the kitchen's record is not readable from the hall
+    again = _session(StdioBroker(kitchen), INIT, _call(2, 'memory_search', text='chiude'))
+    assert [i['memory_id'] for i in again[2][0]['items']] == [kitchen_receipt['memory_id']]
+
+
+def test_record_ceiling_counts_only_the_projects_own_records(brain, monkeypatch):
+    """Notes and other projects never use up a project's records."""
+    from urdyn.system.operational import OperationalMemory
+    monkeypatch.setattr(OperationalMemory, 'MAX_CURRENT_RECORDS', 2)
+    for i in range(4):
+        brain.remember(f'Nota {i} sul turno della sera.', kind='note')
+    _session(StdioBroker(grant_for(brain, project='sala')), INIT,
+             *[_call(2 + i, 'memory_write', key=f'sala-{i}', value=f'Regola {i} della sala.', role='decision', source='x')
+               for i in range(2)])
+    out = _session(StdioBroker(grant_for(brain, project='cucina')), INIT,
+                   *[_call(2 + i, 'memory_write', key=f'k{i}', value=f'Regola {i} della cucina.', role='decision', source='x')
+                     for i in range(3)])
+    assert not out[2][1] and not out[3][1]  # four notes and two hall records do not count
+    assert out[4] == ({'error': 'record_limit_reached', 'field': 'key',
+                       'hint': 'this project holds the most current memories allowed; '
+                               'change an existing key with expected_revision instead'}, True)
+    revised = _session(StdioBroker(grant_for(brain, project='cucina')), INIT,
+                       _call(2, 'memory_write', key='k0', value='Regola 0 della cucina, corretta.', role='decision',
+                             source='x', expected_revision=out[2][0]['memory_id']))
+    assert not revised[2][1]  # revising a current record is still allowed at the ceiling

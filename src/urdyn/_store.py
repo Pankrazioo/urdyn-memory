@@ -89,8 +89,10 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import os
 import re
 import sqlite3
+import time
 import uuid
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -148,6 +150,44 @@ _V4_TABLES = _V3_TABLES + ("skills", "skill_steps", "skill_conditions", "skill_e
 _V5_TABLES = _V4_TABLES
 _V6_TABLES = _V5_TABLES + ("memory_conflicts",)
 _V7_TABLES = _V6_TABLES + ("sources", "source_observations")
+
+# Integrity scans already passed, by database file. `PRAGMA quick_check` reads
+# every page, so running it on every checked call made each operation slower
+# as a Brain grew. A passed scan is reused only while the file is the same
+# file (device and inode) with the same size and modification and change
+# times, with no rollback journal or WAL file next to it, and only if its last
+# change was old enough when it was scanned: timestamps have a granularity, so
+# a change within the same step could leave them equal (the "racy" case Git
+# handles the same way). With nanosecond timestamps the step is the kernel
+# clock tick (at most 10 ms), so 50 ms is enough; timestamps that look coarse
+# (FAT, some network filesystems) wait two seconds. Any write, rename or
+# replacement changes the change time, which a process cannot set back, so
+# the next check scans again. Corruption that no write explains (failing
+# hardware) is still reported by SQLite when the damaged page is read, and by
+# the full scan of any new process or after the next change. The other checks
+# (identity, schema version, tables, columns) run on every call.
+_SETTLED_NS = 2_000_000_000
+_SETTLED_FINE_NS = 50_000_000
+_scanned = {}
+
+
+def _settled(fingerprint, now_ns):
+    modified, changed = fingerprint[3], fingerprint[4]
+    fine = modified % 10_000_000 and changed % 10_000_000  # finer than 10 ms
+    wait = _SETTLED_FINE_NS if fine else _SETTLED_NS
+    return now_ns - max(modified, changed) >= wait
+
+
+def _fingerprint(db_path):
+    """File identity and times of a database, or None when a journal is present."""
+    for suffix in ("-journal", "-wal"):
+        if os.path.lexists(str(db_path) + suffix):
+            return None
+    try:
+        st = os.stat(db_path, follow_symlinks=False)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 _REQUIRED_COLUMNS = {'memories': ('memory_id', 'content', 'kind', 'epistemic_state', 'recorded_at', 'supersedes'), 'evidence': ('evidence_id', 'content', 'kind', 'recorded_at'), 'memory_evidence': ('memory_id', 'evidence_id', 'position', 'role'), 'events': ('sequence', 'event_id', 'kind', 'subject_id', 'occurred_at'), 'attempts': ('attempt_id', 'task', 'approach', 'outcome', 'recorded_at'), 'attempt_evidence': ('attempt_id', 'evidence_id', 'position'), 'skills': ('skill_id', 'name', 'purpose', 'verification_state', 'source_lesson_id', 'recorded_at'), 'skill_steps': ('skill_id', 'step', 'position'), 'skill_conditions': ('skill_id', 'condition', 'position'), 'skill_evidence': ('skill_id', 'evidence_id', 'position'), 'memory_conflicts': ('memory_id_a', 'memory_id_b', 'recorded_at'), 'sources': ('source_id', 'path', 'first_observed_at'), 'source_observations': ('sequence', 'source_id', 'evidence_id', 'digest', 'size_bytes', 'observed_at')}
@@ -530,10 +570,14 @@ class MemoryStore:
         and left untouched.
         """
         connection = None
+        key = before = None
         try:
             if db_path.is_symlink() or db_path.parent.is_symlink():
                 raise UrdynStorageUnavailableError("Canonical symlinks are not supported")
-            connection = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+            resolved = db_path.resolve()
+            key = str(resolved)
+            before = _fingerprint(resolved)
+            connection = sqlite3.connect(resolved.as_uri() + "?mode=ro", uri=True)
             connection.execute("BEGIN")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version != STORE_SCHEMA_VERSION:
@@ -541,12 +585,16 @@ class MemoryStore:
             # Before the integrity scan: another Brain's store is
             # refused before the rest of its pages are read.
             _verify_identity_binding(connection, db_path, brain_id)
-            if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                raise UrdynStorageCorruptError("Storage integrity check failed")
+            if before is None or _scanned.get(key) != before:
+                _scanned.pop(key, None)
+                if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise UrdynStorageCorruptError("Storage integrity check failed")
             missing = [name for name in _V7_TABLES if not _table_exists(connection, name)]
             if missing:
                 raise UrdynStorageCorruptError("Canonical storage tables are missing")
             _verify_columns(connection)
+            if before is not None and _fingerprint(resolved) == before and _settled(before, time.time_ns()):
+                _scanned[key] = before
         except (sqlite3.DatabaseError, OSError) as exc:
             error = UrdynStorageUnavailableError if isinstance(exc, (sqlite3.OperationalError, OSError)) else UrdynStorageCorruptError
             raise error("Existing canonical storage is unavailable or invalid") from exc
@@ -911,17 +959,79 @@ class MemoryStore:
         return _row_to_memory(row, self._memory_evidence_ids(memory_id),
                               self._memory_supporting_evidence_ids(memory_id))
 
-    def memory_refs(self, *, after: int = 0, limit: int = 64):
-        """Bounded event-order page; no canonical text loaded."""
+    _BATCH = 500  # ids per query, well below SQLite's bound on parameters
+
+    def get_memories(self, memory_ids, *, include_superseded: bool = False) -> dict:
+        """`get_memory` for several ids with a few queries: {memory_id: Memory or None}."""
+        found = dict.fromkeys(memory_ids)
+        ids = list(found)
         try:
-            return self._connection.execute(
-                "SELECT e.sequence,m.memory_id,m.kind,m.epistemic_state,m.recorded_at,"
-                "m.supersedes,EXISTS(SELECT 1 FROM memories s WHERE s.supersedes=m.memory_id) "
+            for start in range(0, len(ids), self._BATCH):
+                chunk = ids[start:start + self._BATCH]
+                marks = ",".join("?" * len(chunk))
+                rows = {row[0]: row for row in self._connection.execute(
+                    "SELECT memory_id, content, kind, epistemic_state, recorded_at, supersedes "
+                    f"FROM memories WHERE memory_id IN ({marks})", chunk)}
+                superseded = {row[0] for row in self._connection.execute(
+                    f"SELECT supersedes FROM memories WHERE supersedes IN ({marks})", chunk)}
+                links: dict[str, list[tuple[str, str]]] = {}
+                for memory_id, evidence_id, role in self._connection.execute(
+                        "SELECT memory_id, evidence_id, role FROM memory_evidence "
+                        f"WHERE memory_id IN ({marks}) ORDER BY memory_id, position", chunk):
+                    links.setdefault(memory_id, []).append((evidence_id, role))
+                for memory_id in chunk:
+                    row = rows.get(memory_id)
+                    if row is None or (not include_superseded and memory_id in superseded):
+                        continue
+                    linked = links.get(memory_id, ())
+                    for _, role in linked:
+                        if role not in (_ROLE_RELATED, _ROLE_SUPPORTING):
+                            raise UrdynStorageError(
+                                f"Corrupted memory_evidence.role {role!r} for memory {memory_id!r}"
+                            )
+                    found[memory_id] = _row_to_memory(
+                        row, tuple(e for e, _ in linked), tuple(e for e, r in linked if r == _ROLE_SUPPORTING))
+        except sqlite3.DatabaseError as exc:
+            raise UrdynStorageError(f"Failed to read Urdyn memory store: {exc}") from exc
+        return found
+
+    def current_state(self, kind: str | None) -> list[Memory]:
+        """`timeline(kind)` restricted to current memories, reading the rows once."""
+        current = self.current_ids()
+        return [memory for memory in self.timeline(kind) if memory.memory_id in current]
+
+    def memory_refs(self, *, after: int = 0, limit: int = 64):
+        """Bounded event-order page; no canonical text loaded.
+
+        Rows are (sequence, memory_id, kind, epistemic_state, recorded_at,
+        supersedes, superseded) with `superseded` 1 when a newer memory
+        replaces this one. `memories.supersedes` has no index, so that flag
+        is looked up once per page (a scan of the table) rather than once
+        per row, which made a full read quadratic in the Brain's size. Both
+        queries read one snapshot.
+        """
+        connection = self._connection
+        owned = not connection.in_transaction
+        try:
+            if owned:
+                connection.execute("BEGIN")
+            rows = connection.execute(
+                "SELECT e.sequence,m.memory_id,m.kind,m.epistemic_state,m.recorded_at,m.supersedes "
                 "FROM events e JOIN memories m ON m.memory_id=e.subject_id "
                 "WHERE e.kind=? AND e.sequence>? ORDER BY e.sequence LIMIT ?",
                 (EVENT_KIND_MEMORY_RECORDED, after, limit)).fetchall()
+            ids = [row[1] for row in rows]
+            superseded = set()
+            for start in range(0, len(ids), self._BATCH):
+                chunk = ids[start:start + self._BATCH]
+                superseded.update(row[0] for row in connection.execute(
+                    f"SELECT supersedes FROM memories WHERE supersedes IN ({','.join('?' * len(chunk))})", chunk))
+            return [(*row, int(row[1] in superseded)) for row in rows]
         except sqlite3.DatabaseError as exc:
             raise UrdynStorageError(f"Failed to page canonical memories: {exc}") from exc
+        finally:
+            if owned and connection.in_transaction:
+                connection.rollback()
 
     def timeline(self, kind: str | None) -> list[Memory]:
         """Return memories in the order Urdyn recorded them, oldest first.
@@ -941,9 +1051,10 @@ class MemoryStore:
 
         evidence_map = self._all_memory_evidence_map()
         supporting_map = self._all_memory_supporting_evidence_map()
+        rows = {row[0]: row for row in self._fetch_all_memory_rows()}
         results: list[Memory] = []
         for memory_id in subject_ids:
-            row = self._fetch_memory_row(memory_id)
+            row = rows.get(memory_id)
             if row is None:
                 raise UrdynStorageError(
                     f"Event log references memory {memory_id!r} that does not exist"

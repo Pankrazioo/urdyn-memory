@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from .operational import encoded, text, timestamp
+from .operational import PROJECT_RECORD_LIMIT, encoded, text, timestamp
 from urdyn._lifecycle import lifecycle
 
 RECIPE = 'operational-canonical-cues-v1'
@@ -85,16 +85,33 @@ def tables(db):
         db.execute('ALTER TABLE navigation_integrity ADD COLUMN checksum TEXT')
 
 
-def navigation_seal(db,binding):
+SEAL_VERSION='v2:'
+
+
+def navigation_seal(db,binding,stored=None):
     """Detect missing/misrouted metadata, including before a later publication.
 
     This scans compact derived metadata, not canonical values. Its linear cost
     is explicit; it is an accidental-corruption check, not authentication.
+
+    The seal covers each row's id, project, canonical digest and payload
+    checksum, not the payload itself: every reader checks a row's payload
+    against its checksum before using it, so a changed payload is caught there
+    and a changed checksum here. Reading payloads only to hash them made the
+    seal cost grow with their size on every write and every search.
+    `stored` is the seal kept in the index: one written before this version
+    is checked the way it was computed.
     """
     digest=hashlib.sha256();count=0
-    for row in db.execute('SELECT memory_id,project,digest,payload,checksum FROM operational_navigation WHERE binding=? ORDER BY memory_id',(binding,)):
-        digest.update(encoded(row).encode());count+=1
-    return count,digest.hexdigest()
+    if stored is not None and not str(stored).startswith(SEAL_VERSION):
+        for row in db.execute('SELECT memory_id,project,digest,payload,checksum FROM operational_navigation WHERE binding=? ORDER BY memory_id',(binding,)):
+            digest.update(encoded(row).encode());count+=1
+        return count,digest.hexdigest()
+    # One line per row; the fields are fixed-length hex text, so the line
+    # needs no further encoding (a value of another type changes the line).
+    for row in db.execute("SELECT memory_id||' '||project||' '||digest||' '||checksum||char(10) FROM operational_navigation WHERE binding=? ORDER BY memory_id",(binding,)):
+        digest.update((row[0] if row[0] is not None else '\x00').encode());count+=1
+    return count,SEAL_VERSION+digest.hexdigest()
 
 
 def projection(memory, record):
@@ -122,12 +139,18 @@ def publish(api, handle, binding, memory, record):
     with index_for(api,handle).connect(write=True) as db:
         tables(db)
         previous=db.execute('SELECT expected_rows,checksum FROM navigation_integrity WHERE binding=?',(bk,)).fetchone()
-        if previous is not None and tuple(previous)!=navigation_seal(db,bk):
+        if previous is not None and tuple(previous)!=navigation_seal(db,bk,previous[1]):
             # Do not bless an earlier gap by resealing only a new row. Rebuild
             # the contiguous prefix; reads inspect the still-uncovered suffix.
             db.execute('DELETE FROM navigation_progress WHERE binding=?',(bk,))
         db.execute('INSERT OR REPLACE INTO operational_navigation VALUES (?,?,?,?,?,?)',
                    (memory.memory_id,bk,pk,sha(memory.content),payload,sha(payload)))
+        if memory.supersedes:
+            # The revision this one replaces is no longer current: its rows would
+            # only take room in the project's bound (see candidates).
+            db.execute('DELETE FROM operational_navigation WHERE memory_id=? AND binding=?',(memory.supersedes,bk))
+            db.execute('DELETE FROM operational_incoming WHERE source=? AND binding=?',(memory.supersedes,bk))
+            db.execute('DELETE FROM operational_cues WHERE memory_id=? AND binding=?',(memory.supersedes,bk))
         db.execute('DELETE FROM operational_incoming WHERE source=?',(memory.memory_id,))
         relations=record['organization']['relations']+[dict(kind='depends_on',target=mid,certainty='declared') for mid in record['support_ids']]
         db.executemany('INSERT INTO operational_incoming VALUES (?,?,?,?,?,?,?)',
@@ -143,7 +166,20 @@ def publish(api, handle, binding, memory, record):
 
 
 def resolve(api,handle,binding,mid,project=None):
-    memory=handle.get_memory(mid)
+    return _admit(api,handle,binding,handle.get_memory(mid),project)
+
+
+def resolve_many(api,handle,binding,mids,project=None):
+    """`resolve` for several ids with batched canonical reads: {mid: pair or None}."""
+    mids=list(dict.fromkeys(mids));found={}
+    step=handle.MAX_MEMORIES_PER_READ
+    for start in range(0,len(mids),step):
+        for mid,memory in handle.get_memories(mids[start:start+step]).items():
+            found[mid]=_admit(api,handle,binding,memory,project)
+    return found
+
+
+def _admit(api,handle,binding,memory,project):
     if memory is None:return None
     try:record=json.loads(memory.content)
     except (TypeError,ValueError):return None
@@ -158,6 +194,27 @@ def resolve(api,handle,binding,mid,project=None):
     return memory,record
 
 
+def _live(api,handle,binding,project):
+    """`resolve` over the live view of current records: (view, mid -> pair or None).
+
+    Same admission as `_admit`, without rereading or redecoding canonical
+    storage: the view holds the binding's current records as read and
+    validated from it (see operational_view).
+    """
+    view=api._view(handle,binding)
+    live={m.memory_id:(m,r) for m,r in view.current(api,handle,binding,check_keys=False)}
+    def admit(mid):
+        pair=live.get(mid)
+        if pair is None:return None
+        memory,record=pair
+        if record['status']!='active' or not record.get('organization'):return None
+        view.derive(mid,'organization',lambda:validate_organization(record['organization'],record['proposer'],binding.owner))
+        if project is not None and record['organization']['project']!=project:return None
+        if record['expires_at'] and timestamp(record['expires_at'])<=api.clock():return None
+        return pair
+    return view,admit,live
+
+
 def rebuild_page(api,principal,brain,owner,*,after=None,limit=64):
     handle,binding=api._open(principal,brain,owner,'write')
     api._open(principal,brain,owner,'read')
@@ -167,9 +224,10 @@ def rebuild_page(api,principal,brain,owner,*,after=None,limit=64):
             tables(db);row=db.execute('SELECT cursor FROM navigation_progress WHERE binding=?',(bk,)).fetchone()
             cursor=row[0] if row and after is None else 0 if after is None else after
         rows=handle.memory_refs(after=cursor,limit=limit);prepared=0
+        pairs=resolve_many(api,handle,binding,[mid for _,mid,_,_,_,_,old in rows if not old])
         for _,mid,_,_,_,_,old in rows:
             if old:continue
-            pair=resolve(api,handle,binding,mid)
+            pair=pairs[mid]
             if pair:
                 api.system.security.require(principal,brain,'write')
                 publish(api,handle,binding,*pair);prepared+=1
@@ -188,20 +246,34 @@ def candidates(api,handle,binding,project,task,scan_limit,mode):
     """Navigate project map, then inspect only uncovered canonical suffix pages."""
     index=index_for(api,handle);bk=binding_key(binding);pk=sha(project)
     mapped={};cursor=0;state='persisted_validated';cue_ids=set();hints={}
+    view,admit,live=_live(api,handle,binding,project)
+    def projected(pair):
+        return view.derive(pair[0].memory_id,'projection',lambda:encoded(projection(*pair)))
+    # A payload's sha and decoding depend on its text only, so rows whose text
+    # the last search already hashed and decoded are not done again. Bounded:
+    # only the rows of the latest search are kept.
+    known,seen=view.parsed,{}
+    def parsed(payload):
+        if payload not in seen:
+            seen[payload]=known.get(payload) or (sha(payload),json.loads(payload))
+        return seen[payload]
     try:
         with index.connect() as db:
             row=db.execute('SELECT cursor FROM navigation_progress WHERE binding=?',(bk,)).fetchone()
             cursor=row[0] if row else 0
             if type(cursor) is not int or not 0<=cursor<=2**63-1:raise ValueError('invalid navigation watermark')
             seal=db.execute('SELECT expected_rows,checksum FROM navigation_integrity WHERE binding=?',(bk,)).fetchone()
-            if seal is None or tuple(seal)!=navigation_seal(db,bk):raise ValueError('incomplete navigation map')
-            rows=db.execute('SELECT memory_id,digest,payload,checksum FROM operational_navigation WHERE binding=? AND project=? ORDER BY memory_id LIMIT ?', (bk,pk,scan_limit+1)).fetchall()
+            if seal is None or tuple(seal)!=navigation_seal(db,bk,seal[1]):raise ValueError('incomplete navigation map')
+            # Rows of revisions that are no longer current (indexes written before
+            # revisions replaced their predecessor's rows) do not count against
+            # the bound: it limits the project's current records.
+            rows=[row for row in db.execute('SELECT memory_id,digest,payload,checksum FROM operational_navigation WHERE binding=? AND project=? ORDER BY memory_id', (bk,pk)) if row[0] in live]
             for token in tokens(task):
-                cue_ids.update(r[0] for r in db.execute('SELECT memory_id FROM operational_cues WHERE binding=? AND project=? AND cue=? LIMIT ?', (bk,pk,sha(token),scan_limit)))
+                cue_ids.update(r[0] for r in db.execute('SELECT memory_id FROM operational_cues WHERE binding=? AND project=? AND cue=?', (bk,pk,sha(token))) if r[0] in live)
         if len(rows)>scan_limit:return {},set(),state,False
         for mid,digest,payload,checksum in rows:
-            if sha(payload)!=checksum:raise ValueError('invalid map checksum')
-            hint=json.loads(payload)
+            digest_of,hint=parsed(payload)
+            if digest_of!=checksum:raise ValueError('invalid map checksum')
             if hint['recipe']!=RECIPE:raise ValueError('incompatible map recipe')
             hints[mid]=hint
         query_hashes={sha(token) for token in tokens(task)}
@@ -221,10 +293,16 @@ def candidates(api,handle,binding,project,task,scan_limit,mode):
             if len(wanted)>256:return {},set(),state,False
         for mid,digest,payload,checksum in rows:
             if mid not in wanted:continue
-            pair=resolve(api,handle,binding,mid,project)
+            pair=admit(mid)
             if pair is None:continue
-            if sha(payload)!=checksum or sha(pair[0].content)!=digest or json.loads(payload)!=projection(*pair):raise ValueError('invalid navigation projection')
+            # Equal canonical encodings mean equal projections; any other
+            # payload is compared as data, as before.
+            stored=projected(pair)
+            content_sha=view.derive(mid,'content_sha',lambda:sha(pair[0].content))
+            if parsed(payload)[0]!=checksum or content_sha!=digest or (payload!=stored and json.loads(payload)!=json.loads(stored)):
+                raise ValueError('invalid navigation projection')
             mapped[mid]=pair
+        view.parsed=seen
     except (OSError,ValueError,KeyError,TypeError,IndexError,sqlite3.DatabaseError):
         mapped={};cue_ids=set();cursor=0;state='canonical_fallback'
     remaining=scan_limit;exhaustive=False
@@ -232,7 +310,7 @@ def candidates(api,handle,binding,project,task,scan_limit,mode):
         rows=handle.memory_refs(after=cursor,limit=min(64,remaining));remaining-=len(rows)
         for _,mid,_,_,_,_,old in rows:
             if old:continue
-            pair=resolve(api,handle,binding,mid,project)
+            pair=admit(mid)
             if pair:mapped[mid]=pair
         if not rows or len(rows)<min(64,remaining+len(rows)):
             exhaustive=True;break
@@ -240,7 +318,11 @@ def candidates(api,handle,binding,project,task,scan_limit,mode):
     # Re-derive admitted cue matches from canonical spans. A corrupt cue posting
     # can add work but cannot add an unsupported match or relational fact.
     query=tokens(task)
-    cue_ids={mid for mid,pair in mapped.items() if query & set().union(*(tokens(json.loads(pair[0].content[s['start']:s['end']])) for s in projection(*pair)['spans']))}
+    def cue_tokens(pair):
+        content=pair[0].content
+        return view.derive(pair[0].memory_id,'cue_tokens',lambda:frozenset().union(
+            *(tokens(json.loads(content[s['start']:s['end']])) for s in json.loads(projected(pair))['spans'])))
+    cue_ids={mid for mid,pair in mapped.items() if query & cue_tokens(pair)}
     return mapped,cue_ids,state,exhaustive
 
 
@@ -326,7 +408,7 @@ def complementary_edges(items, edges, navigation):
     return by_seed
 
 
-def project_context(board,principal,brain,owner,scope,project,api,*,task='',budget=16000,mode='union',tags=(),scan_limit=4096,context_format='full'):
+def project_context(board,principal,brain,owner,scope,project,api,*,task='',budget=16000,mode='union',tags=(),scan_limit=PROJECT_RECORD_LIMIT,context_format='full'):
     if api.system is not board:raise ValueError('same Motherboard required')
     handle,binding=api._open(principal,brain,owner,'read')
     if binding.scope!=scope:
@@ -335,7 +417,7 @@ def project_context(board,principal,brain,owner,scope,project,api,*,task='',budg
     text(project,'project',128)
     if type(task) is not str or len(task)>2048:raise ValueError('bounded task required')
     if mode not in {'union','lexical','associative','semantic','hybrid','expanded','integrated','integrated_value','integrated_context'} or type(budget) is not int or not 1024<=budget<=32768:raise ValueError('invalid reconstruction controls')
-    if type(scan_limit) is not int or not 1<=scan_limit<=4096:raise ValueError('invalid navigation bound')
+    if type(scan_limit) is not int or not 1<=scan_limit<=PROJECT_RECORD_LIMIT:raise ValueError('invalid navigation bound')
     if context_format not in ('full', 'compact', 'lean'):
         raise ValueError('invalid project context format')
     if not isinstance(tags,(list,tuple)) or len(tags)>32:raise ValueError('bounded host conditions required')
@@ -367,7 +449,9 @@ def project_context(board,principal,brain,owner,scope,project,api,*,task='',budg
                 semantic_diagnostic = dict(semantic_diagnostic, minimum_score=floor)
     with lifecycle(handle.path):
         mapped,associated,state,complete=candidates(api,handle,binding,project,task,scan_limit,mode)
-        lexical={mid for mid,(m,r) in mapped.items() if tokens(task)&tokens(encoded(r['value']))}
+        derive=api._view(handle,binding).derive
+        asked=tokens(task)
+        lexical={mid for mid,(m,r) in mapped.items() if asked&derive(mid,'value_tokens',lambda r=r:frozenset(tokens(encoded(r['value']))))}
         if semantic_diagnostic is not None and task:
             unchanged={mid for mid in mapped if mid in initial and mapped[mid][0]==initial[mid][0]}
             semantic={mid:score for mid,score in semantic.items() if mid in unchanged}
@@ -547,8 +631,9 @@ def project_context(board,principal,brain,owner,scope,project,api,*,task='',budg
                       context_insufficient=unit_gap or bool(missing) or not complete or bool(len(items)-len(admitted)) or lost_edges or any(i.get('support_issues') or i.get('unresolved_conditions') for i in result['items']) or semantic_diagnostic is not None and not semantic_diagnostic['index_coverage_complete'])
         result['used'] = wire_size(len(encoded(result)) - 1)
         if result['used']>budget:raise ValueError('budget cannot fit context envelope')
+        again=resolve_many(api,handle,binding,selected,project)
         for mid in selected:
-            if resolve(api,handle,binding,mid,project)!=mapped[mid]:raise ValueError('canonical revision changed during assembly')
+            if again[mid]!=mapped[mid]:raise ValueError('canonical revision changed during assembly')
         api._open(principal,brain,owner,'read')
         return result
 
@@ -577,7 +662,7 @@ def prepare_semantic_page(board,principal,brain,owner,scope,project,api,*,after=
 OVERVIEW_ITEMS = 8
 
 
-def project_overview(board, principal, brain, owner, scope, project, api, *, budget=12000, scan_limit=4096):
+def project_overview(board, principal, brain, owner, scope, project, api, *, budget=12000, scan_limit=PROJECT_RECORD_LIMIT):
     """Map of a project for an agent starting a session: a map, not an answer.
 
     Areas come from Motherboard entities (or declared entity names without a

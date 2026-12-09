@@ -95,11 +95,12 @@ def test_read_snapshot_is_not_reused_across_requests(lab,monkeypatch):
 def test_walk_materializes_current_once_and_preserves_standalone_view(lab,monkeypatch):
     assets=operational(lab);root=put(assets,'root','Root','decision');link(assets,'reason',root,'motivated_by')
     brain,board,api=assets;neural=board.neural_memory(operational=api)
-    from urdyn import Urdyn
-    original=Urdyn.state;calls=[]
-    def state(self,*a,**kw):calls.append(1);return original(self,*a,**kw)
-    monkeypatch.setattr(Urdyn,'state',state)
+    from urdyn.system.operational_view import OperationalView
+    original=OperationalView.current;calls=[]
+    def current(self,*a,**kw):calls.append(1);return original(self,*a,**kw)
+    monkeypatch.setattr(OperationalView,'current',current)
     standalone=neural.inspect('reader','one',root['memory_id'],depth=2)
+    # One walk brings the current records up to date once, not once per node.
     calls.clear();walk=neural.navigate('reader','one',root['memory_id'],mode='bltf');assert len(calls)==1
     assert walk['nodes'][0]==standalone
 
@@ -141,13 +142,14 @@ def test_revocation_during_materialization_refuses_response(lab,monkeypatch):
 
 def test_parallel_requests_do_not_share_state_or_permissions(lab,monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    from urdyn import Urdyn
     assets=operational(lab);brain,board,api=assets;root=put(assets,'root','Root','decision');link(assets,'reason',root,'motivated_by')
-    neural=board.neural_memory(operational=api);original=Urdyn.state;calls=[]
-    def state(self,*a,**kw):calls.append(1);return original(self,*a,**kw)
-    monkeypatch.setattr(Urdyn,'state',state)
+    from urdyn.system.operational_view import OperationalView
+    neural=board.neural_memory(operational=api);original=OperationalView.current;calls=[]
+    def current(self,*a,**kw):calls.append(1);return original(self,*a,**kw)
+    monkeypatch.setattr(OperationalView,'current',current)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results=list(pool.map(lambda _:neural.navigate('reader','one',root['memory_id'],mode='bltf'),range(2)))
+    # Each request brings the shared records up to date itself; no permission is kept.
     assert results[0]==results[1] and len(calls)==2
     with pytest.raises(AccessDenied):neural.navigate('unknown','one',root['memory_id'],mode='bltf')
 
