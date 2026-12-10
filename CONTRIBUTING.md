@@ -28,4 +28,5 @@ release `0.4.0` through `git show`; they are skipped when the Git history is not
 - Changes to `urdyn.__all__` are API changes: update the pinned list in the tests and the documentation together.
 - Comments and docstrings explain the code and its invariants for a reader without project history.
 
-By contributing you agree that your contributions are licensed under the Apache License 2.0.
+By contributing you license your contributions to the maintainer under the Apache License 2.0, so that they can be
+released under the license of the project (see [LICENSE](LICENSE)).

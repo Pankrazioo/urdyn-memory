@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1 — 2026-12-10
+
+### License
+
+- Urdyn is now released under the Functional Source License 1.1 with an Apache 2.0 future license
+  (FSL-1.1-ALv2): free to use, copy and change, including inside a company for its own work, but
+  not to offer as a competing commercial product or service. Two years after each version is
+  released, that version is also available under the Apache License 2.0. Versions up to 0.7.0 were
+  released under the Apache License 2.0 and remain so. The code is the same as 0.7.0.
+- Backups record engine version 0.7.1; 0.7.1 restores archives written by 0.4.0 to 0.7.1.
+
 ## 0.7.0 — 2026-12-10
 
 Bigger Brains: several projects share one Brain, each project holds up to 10,000 current

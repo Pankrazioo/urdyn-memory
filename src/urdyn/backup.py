@@ -29,10 +29,10 @@ from ._lifecycle import lifecycle, lifecycle_many, normalize_location, sync_dire
 from functools import wraps
 
 FORMAT_VERSION = 1
-ENGINE_VERSION = "0.7.0"
+ENGINE_VERSION = "0.7.1"
 # Engine versions whose archives this engine restores. Archive format 1 is
 # unchanged since 0.4.0; an archive from a newer engine is refused.
-READABLE_ENGINE_VERSIONS = frozenset({"0.4.0", "0.5.0", "0.5.1", "0.6.0", "0.7.0"})
+READABLE_ENGINE_VERSIONS = frozenset({"0.4.0", "0.5.0", "0.5.1", "0.6.0", "0.7.0", "0.7.1"})
 MANIFEST_FILE = ".urdyn/manifest.json"
 DATABASE_FILE = ".urdyn/memory.db"
 ARCHIVE_MANIFEST = "backup.json"

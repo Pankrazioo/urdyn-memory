@@ -1,6 +1,6 @@
 {
   "name": "urdyn",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Local-first memory for AI agents: every session reads and writes the Urdyn Brain of its folder, and starts with a short brief of it.",
   "author": {
     "name": "Leonardo Panconi",
@@ -8,6 +8,6 @@
   },
   "homepage": "https://github.com/Pankrazioo/urdyn-memory",
   "repository": "https://github.com/Pankrazioo/urdyn-memory",
-  "license": "Apache-2.0",
+  "license": "FSL-1.1-ALv2",
   "keywords": ["memory", "local-first", "mcp", "agents", "context"]
 }

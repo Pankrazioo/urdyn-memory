@@ -44,4 +44,4 @@ Urdyn stores project knowledge (decisions, root causes, verified lessons, eviden
 
 ## License
 
-Apache License 2.0. See [LICENSE](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/LICENSE).
+Functional Source License 1.1, Apache 2.0 future license (FSL-1.1-ALv2): free to use, no competing commercial products or services; each version becomes Apache 2.0 two years after its release. See [LICENSE](https://raw.githubusercontent.com/Pankrazioo/urdyn-memory/main/LICENSE).
